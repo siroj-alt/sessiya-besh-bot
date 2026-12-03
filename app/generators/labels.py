@@ -70,7 +70,7 @@ class TitleInfo:
     teacher: str = ""
 
     @classmethod
-    def parse(cls, raw: str | None) -> "TitleInfo":
+    def parse(cls, raw: str | None) -> TitleInfo:
         """Foydalanuvchi yuborgan 4 qatorli matnni (universitet, guruh, talaba, o‘qituvchi) ajratadi."""
         if not raw:
             return cls()

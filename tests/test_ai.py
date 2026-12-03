@@ -115,6 +115,29 @@ async def main():
     except RuntimeError:
         pass
 
+    # --- Claude ovozli kirishni qabul qilmaydi (AIUnsupported), rasm esa mumkin
+    from app.ai import AIUnsupported, ClaudeAI
+
+    c = ClaudeAI.__new__(ClaudeAI)
+    c._sem = asyncio.Semaphore(1)
+    c._model = "m"
+    try:
+        await c.text("s", "u", 10, images=[(b"x", "audio/ogg")])
+        raise SystemExit("AIUnsupported kutilgan edi")
+    except AIUnsupported:
+        pass
+
+    os.environ["AI_PROVIDER"] = "gemini"
+    os.environ.update(LIGHT_LIMIT="7", REF_REWARD="4")
+    s = config.load_settings()
+    assert (s.light_limit, s.ref_reward, s.ref_welcome) == (7, 4, 1)  # REF_WELCOME standart: 1
+    os.environ["LIGHT_LIMIT"] = "abc"
+    try:
+        config.load_settings()
+        raise SystemExit("noto‘g‘ri son rad etilmadi")
+    except RuntimeError as e:
+        assert "LIGHT_LIMIT" in str(e)
+
     print("ai/config testlari OK")
 
 

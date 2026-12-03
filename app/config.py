@@ -16,6 +16,14 @@ def _ids(value: str) -> frozenset[int]:
     return frozenset(int(x) for x in value.replace(" ", "").split(",") if x.strip().lstrip("-").isdigit())
 
 
+def _int(name: str, default: int) -> int:
+    raw = os.getenv(name, "").strip()
+    try:
+        return max(0, int(raw)) if raw else default
+    except ValueError:
+        raise RuntimeError(f"{name} butun son bo‘lishi kerak (hozir: {raw!r})") from None
+
+
 @dataclass(frozen=True)
 class Settings:
     bot_token: str
@@ -24,6 +32,9 @@ class Settings:
     ai_model: str
     admin_ids: frozenset[int]
     daily_limit: int
+    light_limit: int
+    ref_reward: int
+    ref_welcome: int
     max_parallel_ai: int
     db_path: Path
     out_dir: Path
@@ -50,8 +61,11 @@ def load_settings() -> Settings:
         ai_api_key=api_key,
         ai_model=model,
         admin_ids=_ids(os.getenv("ADMIN_IDS", "")),
-        daily_limit=int(os.getenv("DAILY_LIMIT", "3")),
-        max_parallel_ai=int(os.getenv("MAX_PARALLEL_AI", "3")),
+        daily_limit=_int("DAILY_LIMIT", 3),
+        light_limit=_int("LIGHT_LIMIT", 15),
+        ref_reward=_int("REF_REWARD", 2),
+        ref_welcome=_int("REF_WELCOME", 1),
+        max_parallel_ai=_int("MAX_PARALLEL_AI", 3),
         db_path=data_dir / "bot.sqlite3",
         out_dir=data_dir / "out",
     )

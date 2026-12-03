@@ -32,9 +32,10 @@ async def main() -> None:
         dict(kind="yozma", subject="Fizika", topic="Nyuton qonunlari", size=2, lang="uz", plan=[]),
     ]
     for c in cases:
-        path, name = await produce_order(ai, c, OUT, progress)
-        print(f"{c['kind']:9} -> {name} ({path.stat().st_size} bayt)")
-        path.rename(OUT / name)
+        built = await produce_order(ai, c, OUT, progress)
+        print(f"{c['kind']:9} -> {built.filename} ({built.path.stat().st_size} bayt)")
+        assert built.content, "mazmun saqlanmagan"
+        built.path.rename(OUT / built.filename)
 
     ans = await answer_test(ai, None, [(b"\xff\xd8fake", "image/jpeg")])
     assert ans.startswith("Javoblar:") and "<work>" not in ans and "6*7" in ans, ans

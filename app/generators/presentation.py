@@ -14,13 +14,28 @@ from pptx.util import Inches, Pt
 from ..ai import AIClient
 from .labels import LABELS, LANG_NAMES, TitleInfo
 
-NAVY = RGBColor(0x1F, 0x3A, 0x5F)
-TEAL = RGBColor(0x2A, 0x9D, 0x8F)
 INK = RGBColor(0x22, 0x2B, 0x38)
 MUTED = RGBColor(0x6B, 0x77, 0x85)
-SOFT = RGBColor(0xF3, 0xF6, 0xF9)
 WHITE = RGBColor(0xFF, 0xFF, 0xFF)
 FONT = "Calibri"
+
+
+@dataclass(frozen=True)
+class Theme:
+    name: str  # tugmada ko‘rinadigan nom
+    primary: RGBColor  # sarlavha/yakuniy slayd foni, yon chiziq
+    accent: RGBColor  # ta’kid rangi (chiziq, markerlar)
+    soft: RGBColor  # birinchi slayddagi ikkinchi darajali matn
+
+
+THEMES: dict[str, Theme] = {
+    "blue": Theme("🔵 Ko‘k", RGBColor(0x1F, 0x3A, 0x5F), RGBColor(0x2A, 0x9D, 0x8F), RGBColor(0xC9, 0xD6, 0xE3)),
+    "green": Theme("🟢 Yashil", RGBColor(0x1B, 0x4D, 0x3E), RGBColor(0xE9, 0xA8, 0x20), RGBColor(0xCF, 0xE3, 0xDA)),
+    "dark": Theme("⚫️ Qora", RGBColor(0x1E, 0x1F, 0x26), RGBColor(0xF2, 0x8F, 0x3B), RGBColor(0xC8, 0xCA, 0xD2)),
+    "red": Theme("🔴 Qizil", RGBColor(0x6B, 0x1D, 0x2A), RGBColor(0xD9, 0xA4, 0x41), RGBColor(0xE8, 0xCF, 0xD3)),
+    "purple": Theme("🟣 Binafsha", RGBColor(0x3D, 0x2C, 0x6B), RGBColor(0x29, 0xB6, 0xC9), RGBColor(0xD8, 0xD2, 0xEA)),
+}
+DEFAULT_THEME = "blue"
 
 
 @dataclass
@@ -124,7 +139,7 @@ def _style_run(run, size, color, bold=False):
     run.font.color.rgb = color
 
 
-def _bulletize(paragraph, color=TEAL) -> None:
+def _bulletize(paragraph, color) -> None:
     pPr = paragraph._p.get_or_add_pPr()
     pPr.set("marL", "342900")
     pPr.set("indent", "-342900")
@@ -135,12 +150,12 @@ def _bulletize(paragraph, color=TEAL) -> None:
     pPr.append(pPr.makeelement(qn("a:buChar"), {"char": "•"}))
 
 
-def _title_slide(prs, deck: DeckContent, info: TitleInfo, lang: str) -> None:
+def _title_slide(prs, deck: DeckContent, info: TitleInfo, lang: str, th: Theme) -> None:
     L = LABELS[lang]
     s = prs.slides.add_slide(prs.slide_layouts[6])
     W, H = prs.slide_width, prs.slide_height
-    _rect(s, 0, 0, W, H, NAVY)
-    _rect(s, Inches(0.9), Inches(2.55), Inches(1.2), Inches(0.09), TEAL)
+    _rect(s, 0, 0, W, H, th.primary)
+    _rect(s, Inches(0.9), Inches(2.55), Inches(1.2), Inches(0.09), th.accent)
 
     _, tf = _textbox(s, Inches(0.85), Inches(2.75), Inches(11.4), Inches(2.0))
     p = tf.paragraphs[0]
@@ -153,7 +168,7 @@ def _title_slide(prs, deck: DeckContent, info: TitleInfo, lang: str) -> None:
         _, tf2 = _textbox(s, Inches(0.85), Inches(4.85), Inches(11.4), Inches(0.8))
         r = tf2.paragraphs[0].add_run()
         r.text = deck.subtitle
-        _style_run(r, 20, RGBColor(0xC9, 0xD6, 0xE3))
+        _style_run(r, 20, th.soft)
 
     who = [x for x in (info.student, info.group) if x]
     lines = []
@@ -169,19 +184,19 @@ def _title_slide(prs, deck: DeckContent, info: TitleInfo, lang: str) -> None:
             p = tf3.paragraphs[0] if i == 0 else tf3.add_paragraph()
             r = p.add_run()
             r.text = line
-            _style_run(r, 16, RGBColor(0xC9, 0xD6, 0xE3))
+            _style_run(r, 16, th.soft)
 
 
-def _content_slide(prs, title: str, bullets: list[str], notes: str, number: int) -> None:
+def _content_slide(prs, title: str, bullets: list[str], notes: str, number: int, th: Theme) -> None:
     s = prs.slides.add_slide(prs.slide_layouts[6])
     W, H = prs.slide_width, prs.slide_height
-    _rect(s, 0, 0, Inches(0.28), H, NAVY)
+    _rect(s, 0, 0, Inches(0.28), H, th.primary)
 
     _, tf = _textbox(s, Inches(0.8), Inches(0.45), Inches(11.7), Inches(1.1), anchor=MSO_ANCHOR.MIDDLE)
     r = tf.paragraphs[0].add_run()
     r.text = title
-    _style_run(r, 32 if len(title) <= 40 else 26, NAVY, True)
-    _rect(s, Inches(0.85), Inches(1.6), Inches(1.0), Inches(0.07), TEAL)
+    _style_run(r, 32 if len(title) <= 40 else 26, th.primary, True)
+    _rect(s, Inches(0.85), Inches(1.6), Inches(1.0), Inches(0.07), th.accent)
 
     total_chars = sum(len(b) for b in bullets)
     size = 28 if total_chars < 220 and len(bullets) <= 4 else 24 if total_chars < 340 else 21
@@ -193,7 +208,7 @@ def _content_slide(prs, title: str, bullets: list[str], notes: str, number: int)
         r = p.add_run()
         r.text = b
         _style_run(r, size, INK)
-        _bulletize(p)
+        _bulletize(p, th.accent)
 
     _, nf = _textbox(s, W - Inches(1.2), H - Inches(0.6), Inches(0.9), Inches(0.4))
     nf.paragraphs[0].alignment = PP_ALIGN.RIGHT
@@ -205,16 +220,16 @@ def _content_slide(prs, title: str, bullets: list[str], notes: str, number: int)
         s.notes_slide.notes_text_frame.text = notes
 
 
-def _agenda_slide(prs, titles: list[str], lang: str, number: int) -> None:
+def _agenda_slide(prs, titles: list[str], lang: str, number: int, th: Theme) -> None:
     L = LABELS[lang]
     s = prs.slides.add_slide(prs.slide_layouts[6])
     W, H = prs.slide_width, prs.slide_height
-    _rect(s, 0, 0, Inches(0.28), H, NAVY)
+    _rect(s, 0, 0, Inches(0.28), H, th.primary)
     _, tf = _textbox(s, Inches(0.8), Inches(0.45), Inches(11.7), Inches(1.1), anchor=MSO_ANCHOR.MIDDLE)
     r = tf.paragraphs[0].add_run()
     r.text = L["agenda"]
-    _style_run(r, 32, NAVY, True)
-    _rect(s, Inches(0.85), Inches(1.6), Inches(1.0), Inches(0.07), TEAL)
+    _style_run(r, 32, th.primary, True)
+    _rect(s, Inches(0.85), Inches(1.6), Inches(1.0), Inches(0.07), th.accent)
 
     shown = titles[:10]
     if len(titles) > 10:
@@ -231,7 +246,7 @@ def _agenda_slide(prs, titles: list[str], lang: str, number: int) -> None:
             p.space_after = Pt(14)
             r1 = p.add_run()
             r1.text = f"{idx:02d}  "
-            _style_run(r1, font, TEAL, True)
+            _style_run(r1, font, th.accent, True)
             r2 = p.add_run()
             r2.text = t
             _style_run(r2, font, INK)
@@ -243,27 +258,30 @@ def _agenda_slide(prs, titles: list[str], lang: str, number: int) -> None:
     _style_run(nr, 12, MUTED)
 
 
-def _thanks_slide(prs, lang: str) -> None:
+def _thanks_slide(prs, lang: str, th: Theme) -> None:
     L = LABELS[lang]
     s = prs.slides.add_slide(prs.slide_layouts[6])
     W, H = prs.slide_width, prs.slide_height
-    _rect(s, 0, 0, W, H, NAVY)
-    _rect(s, Inches(0.9), Inches(3.05), Inches(1.2), Inches(0.09), TEAL)
+    _rect(s, 0, 0, W, H, th.primary)
+    _rect(s, Inches(0.9), Inches(3.05), Inches(1.2), Inches(0.09), th.accent)
     _, tf = _textbox(s, Inches(0.85), Inches(3.25), Inches(11.5), Inches(1.5))
     r = tf.paragraphs[0].add_run()
     r.text = L["thanks"]
     _style_run(r, 44, WHITE, True)
 
 
-def build_presentation(path: Path, lang: str, deck: DeckContent, info: TitleInfo) -> Path:
+def build_presentation(
+    path: Path, lang: str, deck: DeckContent, info: TitleInfo, theme: str = DEFAULT_THEME
+) -> Path:
+    th = THEMES.get(theme, THEMES[DEFAULT_THEME])
     prs = Presentation()
     prs.slide_width, prs.slide_height = Inches(13.333), Inches(7.5)
 
-    _title_slide(prs, deck, info, lang)
-    _agenda_slide(prs, [s.title for s in deck.slides], lang, 2)
+    _title_slide(prs, deck, info, lang, th)
+    _agenda_slide(prs, [s.title for s in deck.slides], lang, 2, th)
     for i, sl in enumerate(deck.slides, 3):
-        _content_slide(prs, sl.title, sl.bullets, sl.notes, i)
-    _thanks_slide(prs, lang)
+        _content_slide(prs, sl.title, sl.bullets, sl.notes, i, th)
+    _thanks_slide(prs, lang, th)
 
     path.parent.mkdir(parents=True, exist_ok=True)
     prs.save(path)

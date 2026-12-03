@@ -1,43 +1,52 @@
+"""Buyurtmalar: referat, mustaqil ish, taqdimot, yozma ish (oraliq nazorat) va test (rasm bo‘yicha javoblar)."""
 from __future__ import annotations
 
 import asyncio
-import html
 import io
 import logging
 import time
 from pathlib import Path
 
 from aiogram import Bot, F, Router
-from aiogram.exceptions import TelegramAPIError
-from aiogram.filters import Command, CommandStart, StateFilter
+from aiogram.filters import StateFilter
 from aiogram.fsm.context import FSMContext
-from aiogram.fsm.state import State, StatesGroup
-from aiogram.types import CallbackQuery, ErrorEvent, FSInputFile, Message, User
+from aiogram.types import CallbackQuery, FSInputFile, Message
 
-from . import texts as T
-from .ai import AIBusy, AIClient
-from .config import Settings
-from .db import Database
-from .generators.exam import answer_test
-from .generators.written import parse_plan
-from .keyboards import (
+from .. import billing
+from .. import texts as T
+from ..ai import AIClient
+from ..config import Settings
+from ..db import Database
+from ..generators.exam import answer_test
+from ..generators.written import parse_plan
+from ..keyboards import (
     SIZES,
     confirm_kb,
     exam_menu_kb,
     lang_kb,
-    main_menu,
     plan_skip_kb,
+    result_kb,
     size_kb,
     skip_kb,
     test_go_kb,
 )
-from .pipeline import produce_order
+from ..pipeline import produce_order
+from ..states import ExamFlow, Flow
+from .common import (
+    ACTIVE,
+    deny_limit,
+    esc,
+    fail_text,
+    light_job,
+    notify_referral,
+    safe_delete,
+    safe_edit,
+    send_plain,
+    spawn,
+)
 
 log = logging.getLogger(__name__)
 router = Router()
-
-ACTIVE: set[int] = set()  # hozir buyurtmasi bajarilayotgan foydalanuvchilar
-_tasks: set[asyncio.Task] = set()  # fon vazifalarini "axlat yig‘uvchi"dan saqlash uchun
 
 KIND_BUTTONS = {T.BTN_REFERAT: "referat", T.BTN_MUSTAQIL: "mustaqil", T.BTN_TAQDIMOT: "taqdimot"}
 LIMITS = {"subject": 100, "topic": 300, "topic_mustaqil": 1500, "titul": 400, "plan": 1500}
@@ -45,33 +54,7 @@ MAX_TEST_PHOTOS = 6
 ORDER_TIMEOUT_S = 900  # bitta buyurtma uchun maksimal vaqt
 TEST_TIMEOUT_S = 300
 _collect_locks: dict[int, asyncio.Lock] = {}  # albom rasmlari bir vaqtda kelganda ro‘yxat buzilmasligi uchun
-
-
-class Flow(StatesGroup):
-    subject = State()
-    topic = State()
-    plan = State()
-    size = State()
-    lang = State()
-    titul = State()
-    confirm = State()
-
-
-class ExamFlow(StatesGroup):
-    collecting = State()  # test rasmlari yig‘ilmoqda
-
-
-# ---------------------------------------------------------------- yordamchilar
-
-async def _touch(db: Database, user: User) -> None:
-    await db.upsert_user(user.id, user.username, user.full_name)
-
-
-async def _left(db: Database, settings: Settings, user_id: int) -> int:
-    if user_id in settings.admin_ids:
-        return 999
-    used = await db.count_today(user_id)
-    return max(0, settings.daily_limit - used)
+TEXT = F.text & ~F.text.in_(T.MENU_BUTTONS)  # menyu tugmalari holat matni sifatida qabul qilinmasin
 
 
 def _unit(kind: str) -> str:
@@ -87,51 +70,13 @@ def _topic_prompt(kind: str) -> str:
     }[kind]
 
 
-def _chunks(text: str, limit: int = 3900) -> list[str]:
-    parts: list[str] = []
-    cur = ""
-    for line in text.split("\n"):
-        while len(line) > limit:
-            if cur:
-                parts.append(cur)
-                cur = ""
-            parts.append(line[:limit])
-            line = line[limit:]
-        if cur and len(cur) + len(line) + 1 > limit:
-            parts.append(cur)
-            cur = line
-        else:
-            cur = f"{cur}\n{line}" if cur else line
-    if cur.strip():
-        parts.append(cur)
-    return parts
-
-
-async def _safe_edit(bot: Bot, chat_id: int, message_id: int, text: str, **kw) -> None:
-    try:
-        await bot.edit_message_text(text, chat_id=chat_id, message_id=message_id, **kw)
-    except TelegramAPIError as e:  # "message is not modified", flood limit va h.k.
-        log.debug("edit_message_text e’tiborsiz qoldirildi: %s", e)
-
-
-async def _safe_delete(bot: Bot, chat_id: int, message_id: int) -> None:
-    try:
-        await bot.delete_message(chat_id, message_id)
-    except TelegramAPIError:
-        pass
-
-
-def _fail_text(exc: BaseException) -> str:
-    return T.FAILED_BUSY if isinstance(exc, AIBusy) else T.FAILED
-
-
 def _summary(d: dict) -> str:
     lines = [
         T.CONFIRM_TITLE,
         "",
         f"<b>{T.KIND_NAMES[d['kind']]}</b>",
-        f"Fan: {html.escape(d['subject'])}",
-        f"Mavzu: {html.escape(d['topic'][:200])}{'…' if len(d['topic']) > 200 else ''}",
+        f"Fan: {esc(d['subject'])}",
+        f"Mavzu: {esc(d['topic'][:200])}{'…' if len(d['topic']) > 200 else ''}",
         f"Hajm: {d['size']} {_unit(d['kind'])}",
         f"Til: {T.LANG_NAMES[d['lang']]}",
     ]
@@ -143,97 +88,38 @@ def _summary(d: dict) -> str:
     return "\n".join(lines)
 
 
-# ---------------------------------------------------------------- menyu va umumiy buyruqlar
+# ---------------------------------------------------------------- boshlash (menyudan chaqiriladi)
 
-@router.message(CommandStart())
-@router.message(Command("help"))
-async def cmd_start(message: Message, state: FSMContext, db: Database) -> None:
+async def begin_order(message: Message, state: FSMContext, db: Database, settings: Settings, uid: int, kind: str) -> None:
     await state.clear()
-    await _touch(db, message.from_user)
-    await message.answer(T.WELCOME, reply_markup=main_menu())
-
-
-@router.message(Command("cancel"))
-async def cmd_cancel(message: Message, state: FSMContext) -> None:
-    await state.clear()
-    await message.answer(T.CANCELLED, reply_markup=main_menu())
-
-
-@router.message(Command("stats"))
-async def cmd_stats(message: Message, db: Database, settings: Settings) -> None:
-    if message.from_user.id not in settings.admin_ids:
-        return
-    s = await db.stats()
-    kinds = ", ".join(f"{k}: {v}" for k, v in s["by_kind"].items()) or "—"
-    await message.answer(
-        f"👥 Foydalanuvchilar: {s['users']}\n"
-        f"✅ Bajarilgan: {kinds}\n"
-        f"🕒 Oxirgi 24 soat: {s['last24']} buyurtma, xato: {s['failed24']}"
-    )
-
-
-@router.callback_query(F.data == "cancel")
-async def cb_cancel(cb: CallbackQuery, state: FSMContext) -> None:
-    await state.clear()
-    await cb.message.edit_text(T.CANCELLED)
-    await cb.answer()
-
-
-@router.message(F.text == T.BTN_PROFILE)
-async def profile(message: Message, state: FSMContext, db: Database, settings: Settings) -> None:
-    await state.clear()
-    uid = message.from_user.id
-    if uid in settings.admin_ids:
-        await message.answer("👤 Siz administratorsiz — kunlik limit qo‘llanmaydi.")
-        return
-    left = await _left(db, settings, uid)
-    await message.answer(
-        f"👤 {html.escape(message.from_user.full_name)}\n"
-        f"Bugungi bepul buyurtmalar: {settings.daily_limit - left}/{settings.daily_limit}\n"
-        f"Qoldi: {left}"
-    )
-
-
-@router.message(F.text.in_(set(KIND_BUTTONS)))
-async def pick_kind(message: Message, state: FSMContext, db: Database, settings: Settings) -> None:
-    await state.clear()
-    uid = message.from_user.id
-    await _touch(db, message.from_user)
     if uid in ACTIVE:
         await message.answer(T.BUSY)
         return
-    if await _left(db, settings, uid) <= 0:
-        await message.answer(T.LIMIT_REACHED)
+    if not await billing.can_order(db, settings, uid, kind):
+        await deny_limit(message, kind)
         return
-    await state.update_data(kind=KIND_BUTTONS[message.text])
+    await state.update_data(kind=kind)
     await state.set_state(Flow.subject)
     await message.answer(T.ASK_SUBJECT)
 
 
-# ---------------------------------------------------------------- oraliq nazorat
-
-@router.message(F.text == T.BTN_EXAM)
-async def exam_menu(message: Message, state: FSMContext) -> None:
+async def show_exam_menu(message: Message, state: FSMContext) -> None:
     await state.clear()
     await message.answer(T.EXAM_MENU, reply_markup=exam_menu_kb())
 
 
-async def _check_can_order(cb: CallbackQuery, db: Database, settings: Settings) -> bool:
-    uid = cb.from_user.id
-    if uid in ACTIVE:
-        await cb.answer(T.BUSY, show_alert=True)
-        return False
-    if await _left(db, settings, uid) <= 0:
-        await cb.message.edit_text(T.LIMIT_REACHED)
-        await cb.answer()
-        return False
-    return True
-
+# ---------------------------------------------------------------- oraliq nazorat
 
 @router.callback_query(F.data == "exam:written")
 async def exam_written_start(cb: CallbackQuery, state: FSMContext, db: Database, settings: Settings) -> None:
     await state.clear()
-    if not await _check_can_order(cb, db, settings):
+    uid = cb.from_user.id
+    if uid in ACTIVE:
+        await cb.answer(T.BUSY, show_alert=True)
+        return
+    if not await billing.can_order(db, settings, uid, "yozma"):
+        await cb.answer()
+        await deny_limit(cb.message, "yozma")
         return
     await state.update_data(kind="yozma")
     await state.set_state(Flow.subject)
@@ -244,7 +130,13 @@ async def exam_written_start(cb: CallbackQuery, state: FSMContext, db: Database,
 @router.callback_query(F.data == "exam:test")
 async def exam_test_start(cb: CallbackQuery, state: FSMContext, db: Database, settings: Settings) -> None:
     await state.clear()
-    if not await _check_can_order(cb, db, settings):
+    uid = cb.from_user.id
+    if uid in ACTIVE:
+        await cb.answer(T.BUSY, show_alert=True)
+        return
+    if not await billing.can_order(db, settings, uid, "exam"):
+        await cb.answer()
+        await deny_limit(cb.message, "exam")
         return
     await state.set_state(ExamFlow.collecting)
     await state.update_data(file_ids=[], texts=[])
@@ -252,7 +144,7 @@ async def exam_test_start(cb: CallbackQuery, state: FSMContext, db: Database, se
     await cb.answer()
 
 
-@router.message(ExamFlow.collecting, F.photo | (F.text & ~F.text.startswith("/")))
+@router.message(ExamFlow.collecting, F.photo | TEXT)
 async def test_collect(message: Message, state: FSMContext) -> None:
     uid = message.from_user.id
     lock = _collect_locks.setdefault(uid, asyncio.Lock())
@@ -288,45 +180,31 @@ async def test_go(
     if uid in ACTIVE:
         await cb.answer(T.BUSY, show_alert=True)
         return
-    if await _left(db, settings, uid) <= 0:
-        await cb.message.edit_text(T.LIMIT_REACHED)
-        await cb.answer()
-        return
-
-    await state.clear()
-    _collect_locks.pop(uid, None)
-    ACTIVE.add(uid)
     await cb.answer()
-    status = await cb.message.answer(T.EXAM_THINKING)
-    order_id = None
-    try:
+
+    async def work() -> str:
         images: list[tuple[bytes, str]] = []
         for file_id in ids:
             buf = io.BytesIO()
             await bot.download(file_id, destination=buf)
             images.append((buf.getvalue(), "image/jpeg"))  # Telegram rasmlari JPEG
-        await _touch(db, cb.from_user)
-        order_id = await db.create_order(uid, "exam", ("\n".join(texts) or "[test rasmi]"))
-        answer = await asyncio.wait_for(
-            answer_test(ai, "\n\n".join(texts) or None, images), TEST_TIMEOUT_S
-        )
-        await db.finish_order(order_id, "done")
-        for part in _chunks(answer):
-            await cb.message.answer(part, parse_mode=None)  # model matni HTML emas
-        await cb.message.answer(T.EXAM_TEST_FOOTER)
-    except Exception as exc:
-        log.exception("Test javoblari xato (user=%s)", uid)
-        if order_id is not None:
-            await db.finish_order(order_id, "failed", f"{type(exc).__name__}: {exc}"[:300])
-        await cb.message.answer(_fail_text(exc))
-    finally:
-        ACTIVE.discard(uid)
-        await _safe_delete(bot, status.chat.id, status.message_id)
+        return await answer_test(ai, "\n\n".join(texts) or None, images)
+
+    answer = await light_job(
+        cb.message, bot, db, settings, uid, "exam", "\n".join(texts) or "[test rasmi]",
+        work, T.EXAM_THINKING, timeout=TEST_TIMEOUT_S,
+    )
+    if answer is None:
+        return  # holat saqlanadi: foydalanuvchi qayta urinib ko‘ra oladi
+    await state.clear()
+    _collect_locks.pop(uid, None)
+    await send_plain(cb.message, answer)
+    await cb.message.answer(T.EXAM_TEST_FOOTER)
 
 
 # ---------------------------------------------------------------- buyurtma bosqichlari
 
-@router.message(Flow.subject, F.text)
+@router.message(Flow.subject, TEXT)
 async def got_subject(message: Message, state: FSMContext) -> None:
     text = message.text.strip()
     if len(text) < 2:
@@ -347,7 +225,7 @@ async def _ask_size(message: Message, state: FSMContext, kind: str) -> None:
     await message.answer(ask, reply_markup=size_kb(kind))
 
 
-@router.message(Flow.plan, F.text)
+@router.message(Flow.plan, TEXT)
 async def got_plan(message: Message, state: FSMContext) -> None:
     text = message.text.strip()
     if len(text) > LIMITS["plan"]:
@@ -369,7 +247,7 @@ async def skip_plan(cb: CallbackQuery, state: FSMContext) -> None:
     await cb.answer()
 
 
-@router.message(Flow.topic, F.text)
+@router.message(Flow.topic, TEXT)
 async def got_topic(message: Message, state: FSMContext) -> None:
     text = message.text.strip()
     kind = (await state.get_data())["kind"]
@@ -406,9 +284,7 @@ async def got_size(cb: CallbackQuery, state: FSMContext) -> None:
 
 
 @router.callback_query(Flow.lang, F.data.startswith("lang:"))
-async def got_lang(
-    cb: CallbackQuery, state: FSMContext, bot: Bot, db: Database, ai: AIClient, settings: Settings
-) -> None:
+async def got_lang(cb: CallbackQuery, state: FSMContext) -> None:
     lang = cb.data.split(":", 1)[1]
     if lang not in T.LANG_NAMES:
         await cb.answer()
@@ -434,7 +310,7 @@ async def _show_confirm(target: Message, state: FSMContext, edit: bool) -> None:
         await target.answer(_summary(data), reply_markup=confirm_kb())
 
 
-@router.message(Flow.titul, F.text)
+@router.message(Flow.titul, TEXT)
 async def got_titul(message: Message, state: FSMContext) -> None:
     text = message.text.strip()
     if len(text) > LIMITS["titul"]:
@@ -457,46 +333,28 @@ async def text_only(message: Message) -> None:
 
 
 @router.callback_query(Flow.confirm, F.data == "go")
-async def go(
-    cb: CallbackQuery, state: FSMContext, bot: Bot, db: Database, ai: AIClient, settings: Settings
-) -> None:
-    await _launch(cb, state, bot, db, ai, settings)
-
-
-# ---------------------------------------------------------------- ishga tushirish
-
-async def _launch(
-    cb: CallbackQuery, state: FSMContext, bot: Bot, db: Database, ai: AIClient, settings: Settings
-) -> None:
+async def go(cb: CallbackQuery, state: FSMContext, bot: Bot, db: Database, ai: AIClient, settings: Settings) -> None:
     data = await state.get_data()
     await state.clear()
     uid = cb.from_user.id
     if uid in ACTIVE:
         await cb.answer(T.BUSY, show_alert=True)
         return
-    if await _left(db, settings, uid) <= 0:
-        await cb.message.edit_text(T.LIMIT_REACHED)
+    order_id = await billing.reserve(db, settings, uid, data["kind"], data["topic"])
+    if order_id is None:
         await cb.answer()
+        await deny_limit(cb.message, data["kind"])
         return
 
     ACTIVE.add(uid)
-    order_id: int | None = None
     try:
-        await _touch(db, cb.from_user)
-        order_id = await db.create_order(uid, data["kind"], data["topic"])
         await cb.message.edit_text(T.STARTED)
-    except Exception as exc:
+    except Exception:
         ACTIVE.discard(uid)
-        if order_id is not None:  # limit behuda sarflanmasin
-            await db.finish_order(order_id, "failed", f"{type(exc).__name__}: {exc}"[:300])
+        await db.fail_order(order_id, "start xabari yuborilmadi")  # limit behuda sarflanmasin
         raise
     await cb.answer()
-
-    task = asyncio.create_task(
-        _run_order(bot, cb.message.chat.id, cb.message.message_id, uid, order_id, data, ai, db, settings)
-    )
-    _tasks.add(task)
-    task.add_done_callback(_tasks.discard)
+    spawn(_run_order(bot, cb.message.chat.id, cb.message.message_id, uid, order_id, data, ai, db, settings))
 
 
 async def _run_order(
@@ -518,23 +376,24 @@ async def _run_order(
         if time.monotonic() - last_edit < 2.0:  # Telegram limitiga tegmaslik uchun
             return
         last_edit = time.monotonic()
-        await _safe_edit(bot, chat_id, message_id, text)
+        await safe_edit(bot, chat_id, message_id, text)
 
     try:
-        path, filename = await asyncio.wait_for(
-            produce_order(ai, data, settings.out_dir, progress), ORDER_TIMEOUT_S
+        built = await asyncio.wait_for(produce_order(ai, data, settings.out_dir, progress), ORDER_TIMEOUT_S)
+        path = built.path
+        caption = {"taqdimot": T.DONE_CAPTION_DECK, "yozma": T.DONE_CAPTION_WRITTEN}.get(data["kind"], T.DONE_CAPTION)
+        await bot.send_document(
+            chat_id,
+            FSInputFile(path, filename=built.filename),
+            caption=caption,
+            reply_markup=result_kb(data["kind"], order_id),
         )
-        caption = {
-            "taqdimot": T.DONE_CAPTION_DECK,
-            "yozma": T.DONE_CAPTION_WRITTEN,
-        }.get(data["kind"], T.DONE_CAPTION)
-        await bot.send_document(chat_id, FSInputFile(path, filename=filename), caption=caption)
-        await db.finish_order(order_id, "done")
+        info = await billing.complete(db, settings, order_id, {"data": data, "content": built.content})
     except Exception as exc:
         log.exception("Buyurtma bajarilmadi (order=%s, user=%s)", order_id, user_id)
         try:
-            await db.finish_order(order_id, "failed", f"{type(exc).__name__}: {exc}"[:300])
-            await _safe_edit(bot, chat_id, message_id, _fail_text(exc))
+            await db.fail_order(order_id, f"{type(exc).__name__}: {exc}")
+            await safe_edit(bot, chat_id, message_id, fail_text(exc))
         except Exception:
             log.exception("Xato holatini yozib bo‘lmadi (order=%s)", order_id)
         return
@@ -545,44 +404,9 @@ async def _run_order(
 
     # Fayl yuborildi — qolgani ixtiyoriy tozalash/ma’lumot
     try:
-        await _safe_delete(bot, chat_id, message_id)
+        await notify_referral(bot, info)
+        await safe_delete(bot, chat_id, message_id)
         if user_id not in settings.admin_ids:
-            left = await _left(db, settings, user_id)
-            await bot.send_message(chat_id, f"Bugun yana {left} ta bepul buyurtma qoldi.")
+            await bot.send_message(chat_id, await billing.left_text(db, settings, user_id))
     except Exception:
         log.debug("Yakuniy xabar yuborilmadi", exc_info=True)
-
-
-# ---------------------------------------------------------------- zaxira ishlovchilar (eng oxirida)
-
-@router.message(StateFilter(Flow.size, Flow.lang, Flow.confirm))
-async def pick_button(message: Message) -> None:
-    await message.answer(T.PICK_BUTTON)
-
-
-@router.message(StateFilter(None))
-async def no_state(message: Message) -> None:
-    await message.answer(T.USE_MENU, reply_markup=main_menu())
-
-
-@router.callback_query()
-async def stale_button(cb: CallbackQuery) -> None:
-    await cb.answer(T.STALE_BUTTON, show_alert=True)
-
-
-@router.error()
-async def on_error(event: ErrorEvent, bot: Bot) -> bool:
-    """Kutilmagan xato: logga yozamiz va foydalanuvchiga qisqa xabar beramiz."""
-    log.error("Update qayta ishlashda xato", exc_info=event.exception)
-    upd = event.update
-    chat_id = None
-    if upd.message:
-        chat_id = upd.message.chat.id
-    elif upd.callback_query and upd.callback_query.message:
-        chat_id = upd.callback_query.message.chat.id
-    if chat_id:
-        try:
-            await bot.send_message(chat_id, T.UNEXPECTED)
-        except TelegramAPIError:
-            pass
-    return True

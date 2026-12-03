@@ -5,6 +5,7 @@ from datetime import datetime
 from pathlib import Path
 
 from docx import Document
+from docx.enum.section import WD_SECTION
 from docx.enum.text import WD_ALIGN_PARAGRAPH, WD_BREAK
 from docx.oxml import OxmlElement
 from docx.oxml.ns import qn
@@ -216,6 +217,69 @@ def build_written_docx(path: Path, lang: str, subject: str, topic: str, content:
         doc.add_heading(f"{i}. {sec.heading}", level=2)
         _render_blocks(doc, sec.body)
 
+    path.parent.mkdir(parents=True, exist_ok=True)
+    doc.save(path)
+    return path
+
+
+# ---------- konspekt / shpargalka / tarjima ----------
+
+def _set_columns(section, count: int) -> None:
+    sect_pr = section._sectPr
+    cols = sect_pr.find(qn("w:cols"))
+    if cols is None:
+        cols = OxmlElement("w:cols")
+        sect_pr.append(cols)
+    cols.set(qn("w:num"), str(count))
+    cols.set(qn("w:space"), "425")
+
+
+def build_notes_docx(path: Path, title: str, sections: list, compact: bool = False) -> Path:
+    """Konspekt (oddiy) yoki shpargalka (ixcham: 2 ustun, kichik shrift). sections: Section(heading, body)."""
+    doc = Document()
+    sec = doc.sections[0]
+    sec.page_height, sec.page_width = Cm(29.7), Cm(21.0)
+    margin = Cm(1.2) if compact else Cm(2.0)
+    sec.left_margin = sec.right_margin = sec.top_margin = sec.bottom_margin = margin
+    size = 10 if compact else 12
+    _apply_font(doc.styles["Normal"], size)
+    for name in ("Heading 1", "Heading 2"):
+        st = doc.styles[name]
+        _apply_font(st, size + (3 if name == "Heading 1" else 1), bold=True)
+        st.paragraph_format.space_before = Pt(6 if compact else 12)
+        st.paragraph_format.space_after = Pt(2 if compact else 4)
+        st.paragraph_format.keep_with_next = True
+    _add_page_number(sec.footer.paragraphs[0])
+
+    h = doc.add_heading(title, level=1)
+    h.alignment = WD_ALIGN_PARAGRAPH.CENTER
+    if compact:  # sarlavha butun kenglikda, matn esa 2 ustunda
+        _set_columns(doc.add_section(WD_SECTION.CONTINUOUS), 2)
+    for s in sections:
+        doc.add_heading(s.heading, level=2)
+        for line in s.body.split("\n"):
+            line = line.strip()
+            if not line:
+                continue
+            p = doc.add_paragraph()
+            p.paragraph_format.line_spacing = 1.0 if compact else 1.15
+            p.paragraph_format.space_after = Pt(1 if compact else 3)
+            if line.startswith("– "):
+                p.paragraph_format.left_indent = Cm(0.5)
+                p.paragraph_format.first_line_indent = Cm(-0.4)
+            p.add_run(line)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    doc.save(path)
+    return path
+
+
+def build_text_docx(path: Path, title: str, text: str) -> Path:
+    """Oddiy matn hujjati (uzun tarjima va h.k. uchun)."""
+    doc = _new_document()
+    doc.sections[0].different_first_page_header_footer = False
+    if title:
+        _line(doc, title, align=WD_ALIGN_PARAGRAPH.CENTER, bold=True, after=10)
+    _render_blocks(doc, text)
     path.parent.mkdir(parents=True, exist_ok=True)
     doc.save(path)
     return path

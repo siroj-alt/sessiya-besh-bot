@@ -12,7 +12,8 @@ from aiogram.fsm.storage.memory import MemoryStorage
 from .ai import create_ai
 from .config import load_settings
 from .db import Database
-from .handlers import router
+from .handlers import routers
+from .middlewares import GateMiddleware
 
 
 def _cleanup_old_files(out_dir, max_age_s: int = 3600) -> None:
@@ -37,7 +38,11 @@ async def main() -> None:
 
     bot = Bot(token=settings.bot_token, default=DefaultBotProperties(parse_mode=ParseMode.HTML))
     dp = Dispatcher(storage=MemoryStorage())
-    dp.include_router(router)
+    gate = GateMiddleware()
+    dp.message.outer_middleware(gate)  # foydalanuvchini yozadi, taklifni qayd etadi, majburiy obunani tekshiradi
+    dp.callback_query.outer_middleware(gate)
+    for r in routers:
+        dp.include_router(r)
 
     await bot.delete_webhook(drop_pending_updates=True)
     logging.info("Bot ishga tushdi (AI: %s, model: %s)", settings.ai_provider, settings.ai_model)

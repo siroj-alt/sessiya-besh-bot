@@ -10,6 +10,30 @@ class FakeAI:
 
     async def text(self, system, user, max_tokens, images=None):
         self.calls.append("text")
+        if "edit a section" in system:  # tahrirlash: qisqartirish/uzaytirish/soddalashtirish
+            body = user.split("TEXT:\n", 1)[1]
+            out = []
+            for line in body.split("\n"):
+                if line.startswith("##") or not line.strip():
+                    out.append(line)
+                    continue
+                words = line.split()
+                if user.startswith("Rewrite it SHORTER"):
+                    words = words[: max(3, int(len(words) * 0.6))]
+                elif user.startswith("Rewrite it LONGER"):
+                    words = words + ["Qo‘shimcha", "izoh", "va", "misol."]
+                else:
+                    words = ["Oddiy:"] + words
+                out.append(" ".join(words))
+            return "\n".join(out)
+        if "oral defence" in system:
+            return "\n\n".join(f"{i}. Savol {i}?\nJavob: Namunaviy javob {i}." for i in range(1, 11))
+        if "professional translator" in system:
+            return "[TARJIMA] " + user
+        if "format bibliographic" in system:
+            return "\n".join(f"{i}. {ln.strip()} [formatlangan]" for i, ln in enumerate(user.split("References:\n", 1)[-1].splitlines(), 1) if ln.strip())
+        if "question or a problem as text" in system:
+            return "Yechim: 2+2 = 4\nJavob: 4" + (" (audio)" if images and images[0][1].startswith("audio/") else "")
         m = re.search(r"about (\d+) words", user)
         words = int(m.group(1)) if m else 120
         sentence = (
@@ -78,4 +102,30 @@ class FakeAI:
             m = re.search(r"exactly (\d+) items", user)
             n = int(m.group(1)) if m else 3
             return {"plan": [f"Reja bandi {i}" for i in range(1, n + 1)]}
+        if tool_name == "submit_notes":
+            return {
+                "title": "Fotosintez konspekti",
+                "sections": [
+                    {"heading": f"Bo‘lim {i}", "points": [f"Muhim fikr {i}.1", f"Muhim fikr {i}.2", f"Muhim fikr {i}.3"]}
+                    for i in range(1, 5)
+                ],
+            }
+        if tool_name == "submit_qa":
+            m = re.search(r"Write (\d+) likely", user)
+            n = int(m.group(1)) if m else 5
+            return {"items": [{"question": f"Savol {i}?", "answer": f"Javob {i}."} for i in range(1, n + 1)]}
+        if tool_name == "submit_quiz":
+            m = re.search(r"exactly (\d+) multiple-choice", user)
+            n = int(m.group(1)) if m else 5
+            return {
+                "questions": [
+                    {
+                        "question": f"Quiz savoli {i}?",
+                        "options": ["To‘g‘ri javob", "Noto‘g‘ri 1", "Noto‘g‘ri 2", "Noto‘g‘ri 3"],
+                        "correct_index": 0,
+                        "explanation": "Chunki shunday.",
+                    }
+                    for i in range(1, n + 1)
+                ]
+            }
         raise AssertionError(tool_name)

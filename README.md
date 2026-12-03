@@ -1,63 +1,83 @@
 # sessiyabeshbot — talabalar uchun Telegram bot
 
-Referat, mustaqil ish, taqdimot tayyorlaydi va oraliq nazoratga yordam beradi.
+Referat, mustaqil ish, taqdimot tayyorlaydi, oraliq nazoratga, ma’ruza va masalalarga yordam beradi.
 Matnni AI yozadi (**Gemini — bepul reja bor**, yoki Claude), fayllarni (DOCX / PPTX) bot o‘zi yig‘adi.
+Interfeys o‘zbekcha; hujjat tillari: o‘zbekcha (lotin), ruscha, inglizcha.
 
 ## Imkoniyatlar
 | Bo‘lim | Natija |
 |---|---|
-| 📄 Referat | DOCX: titul, reja, kirish, 3–7 bo‘lim (kichik sarlavhalar bilan), xulosa, adabiyotlar. Times New Roman 14, 1.5 oraliq, GOST uslubidagi chekkalar, sahifa raqami |
-| 📝 Mustaqil ish | Xuddi shunday, lekin misollar va amaliy qism ko‘proq |
-| 📊 Taqdimot | PPTX 16:9: titul, reja, mazmun slaydlari, rahmat. Har slaydda gapirish uchun **izoh (notes)** |
-| ✅ Oraliq nazorat | Talaba ikkitadan birini tanlaydi: **🧪 Test** — test rasmini (bir necha sahifa bo‘lsa hammasini, ko‘pi bilan 6 ta) yuboradi, bot `Javoblar:` ro‘yxatini chiqaradi (`1) B — qisqa sabab`, ishonchi past javoblar belgilanadi). **📝 Yozma ish** — fan, mavzu va rejani kiritadi, bot reja bandlari bo‘yicha yozma javobni DOCX qilib beradi (reja bo‘lmasa o‘zi tuzadi; hajmi 2/4/6 bet) |
+| 📄 Referat / 📝 Mustaqil ish | DOCX: titul, reja, kirish, bo‘limlar, xulosa, adabiyotlar. Times New Roman 14, 1.5 oraliq, sahifa raqami |
+| 📊 Taqdimot | PPTX 16:9, **5 ta mavzu** (ko‘k, yashil, qora, qizil, binafsha), har slaydda izoh. Mavzuni tayyor taqdimotdan keyin ham AI sarflamasdan almashtirish mumkin |
+| ✅ Oraliq nazorat | **Test** — rasm(lar)dan javoblar ro‘yxati; **Yozma** — fan + mavzu + reja → javoblar DOCX |
+| 📚 Ma’ruzadan | PDF/DOCX/PPTX/TXT yuboriladi → **konspekt**, **shpargalka** (2 ustun), **savol-javob**, **Telegram quiz** (poll) |
+| 🧠 Savol / masala | Matn, rasm yoki **ovozli xabar** bilan masala yechish (ovoz faqat Gemini’da) |
+| 🛠 Asboblar | Himoya savollari, tarjima (uzun matn ham), adabiyotlar ro‘yxatini GOST / APA 7 / MLA 9 uslubiga keltirish, quiz |
+| ✏️ Tahrirlash | Natija tagida: qisqaroq / batafsilroq / soddaroq; himoya savollari |
+| 📂 Mening ishlarim | Oxirgi 20 ta ish — qayta yuklab olish (AI sarflamasdan) |
+| 🎁 Bonus / referal | Do‘stni taklif qilsangiz bonus buyurtmalar; kanalga obuna bo‘lgani uchun bonus |
 
-Tillar: o‘zbekcha (lotin), ruscha, inglizcha. Titul varag‘i uchun universitet/guruh/talaba/o‘qituvchi kiritiladi (ixtiyoriy).
+## Limitlar
+- **Og‘ir** xizmatlar (referat, mustaqil ish, taqdimot, yozma ish) — `DAILY_LIMIT`, tugasa **bonus** ishlatiladi.
+- **Yengil** xizmatlar (konspekt, shpargalka, savol-javob, quiz, tarjima, ...) — alohida `LIGHT_LIMIT`.
+- Yangilanish — Toshkent vaqti bilan yarim tunda. Xato bilan tugagan urinish sarflanmaydi (bonus ham qaytariladi). Adminlarga limit yo‘q.
+- **Referal:** taklif qilingan odam birinchi og‘ir ishini muvaffaqiyatli tugatgach, taklif qilgan odamga `REF_REWARD` bonus (bir marta). Yangi kelganga darhol `REF_WELCOME`.
+
+## Admin paneli (`/admin`)
+`ADMIN_IDS` dagi foydalanuvchilar uchun. Ichida:
+- **📢 Kanallar** — obuna kanallarini qo‘shish/o‘chirish; har biri uchun «🔒 majburiy obuna», «🎁 obuna bonusi», to‘xtatish/yoqish, havolani o‘zgartirish.
+- **⚙️ Limitlar va bonuslar** — kunlik limit, yengil limit, referal bonuslari (bot ichidan o‘zgaradi, qayta ishga tushirish shart emas; `.env` dagi qiymatni bosib o‘tadi).
+- **📊 Statistika** (`/stats`), **📨 Xabar yuborish** (hammaga, tasdiqlash bilan).
+- `/give <user_id> <soni>` — foydalanuvchiga bonus berish.
+
+### Obuna kanalini qo‘shish
+1. **Botni kanalga ADMINISTRATOR qiling** (a’zolarni ko‘rish huquqi bilan). Aks holda Telegram a’zolikni tekshirishga ruxsat bermaydi — bunday holda bot foydalanuvchini to‘smaydi, lekin tekshiruv ishlamaydi.
+2. Botda `/admin` → 📢 Kanallar → ➕ Kanal qo‘shish. Kanalni **postini forward qiling**, yoki `@username`, `https://t.me/...`, `-100...` ID yuboring.
+3. Yopiq kanalda taklif havolasini bot o‘zi yaratadi (yoki o‘zingiz yuborasiz).
+4. Majburiy kanal bo‘lsa, a’zo bo‘lmaganlar botdan foydalana olmaydi (adminlardan tashqari). Bonusli kanal — a’zo bo‘lib «🎁 Bonus» orqali bir marta bonus oladi.
 
 ## Ishga tushirish
 1. **Telegram token:** @BotFather → `/newbot` → token.
 2. **AI kalit (bittasi yetarli):**
-   - Gemini (bepul): https://aistudio.google.com/apikey → *Create API key* → `GEMINI_API_KEY`
-   - Claude (pullik): https://console.anthropic.com → API Keys, Billing’da balans → `ANTHROPIC_API_KEY`, `AI_PROVIDER=claude`
+   - Gemini (bepul): https://aistudio.google.com/apikey → `GEMINI_API_KEY`
+   - Claude (pullik): https://console.anthropic.com → `ANTHROPIC_API_KEY`, `AI_PROVIDER=claude`
 3. ```bash
    python -m venv .venv && source .venv/bin/activate
    pip install -r requirements.txt
-   cp .env.example .env      # BOT_TOKEN va AI kalitni to‘ldiring
+   cp .env.example .env      # BOT_TOKEN, AI kalit va ADMIN_IDS ni to‘ldiring
    python -m app.main
    ```
-4. Telegramda botga `/start` yuboring. O‘zingizning ID ingizni (@userinfobot) `ADMIN_IDS` ga yozsangiz, limitsiz sinab ko‘rasiz va `/stats` ishlaydi.
+4. Telegramda `/start`. ID ingizni (@userinfobot) `ADMIN_IDS` ga yozing.
 
-Bot long-polling bilan ishlaydi (webhook shart emas). Docker: `docker build -t sessiyabeshbot . && docker run --env-file .env -v $(pwd)/data:/data sessiyabeshbot`.
-Northflank/Railway kabi joyda **worker** (port ochilmaydigan servis) sifatida ishga tushiring, kalitlarni *Environment variables* ga kiriting va `/data` ga doimiy disk ulang.
+Bot long-polling bilan ishlaydi. Docker: `docker build -t sessiyabeshbot . && docker run --env-file .env -v $(pwd)/data:/data sessiyabeshbot`.
+Northflank/Railway’da **worker** (port ochilmaydigan) servis, *Build context* `/`, kalitlar *Environment variables* ga, `/data` ga doimiy disk.
 
-## Muhim sozlamalar
-- `AI_PROVIDER` — `gemini` (default) yoki `claude`. `AI_MODEL` — model nomi (bo‘sh bo‘lsa default).
-- `DAILY_LIMIT` — kuniga nechta bepul buyurtma (default 3). Xato yoki AI band bo‘lib tugagan urinish hisoblanmaydi.
-- `ADMIN_IDS` — limitsiz foydalanadigan ID lar; `/stats` buyrug‘i faqat ularga.
-- `MAX_PARALLEL_AI` — bir vaqtda AI ga ketadigan so‘rovlar (bepul Gemini limiti uchun 2–3).
+## Sozlamalar (.env)
+`AI_PROVIDER`, `AI_MODEL`, `ADMIN_IDS`, `DAILY_LIMIT` (3), `LIGHT_LIMIT` (15), `REF_REWARD` (2), `REF_WELCOME` (1), `MAX_PARALLEL_AI` (3), `DATA_DIR`. Tafsilot — `.env.example`.
 
-## Gemini bepul rejasi haqida
-- Chegaralar bor (daqiqa/kun bo‘yicha); oshib ketsa bot avtomatik kutib qayta urinadi, baribir bo‘lmasa foydalanuvchiga «band» xabari beradi va limit sarflanmaydi.
-- Bepul rejada kiritilgan ma’lumot Google tomonidan mahsulotni yaxshilashda ishlatilishi mumkin.
-- Ko‘p foydalanuvchi bo‘lsa Gemini’da billing yoqing yoki `AI_PROVIDER=claude` ga o‘ting — kodga tegish shart emas.
+## Gemini bepul rejasi
+Chegaralar bor; oshsa bot kutib qayta urinadi, baribir bo‘lmasa «band» deydi va limit sarflanmaydi. Bepul rejada ma’lumot Google tomonidan ishlatilishi mumkin. Ko‘p foydalanuvchida billing yoqing yoki `AI_PROVIDER=claude`.
 
 ## Tuzilma
 ```
 app/
-  main.py           ishga tushirish
-  handlers.py       menyu, buyurtma bosqichlari (FSM), fon vazifasi, limit
-  pipeline.py       buyurtma -> fayl (handlerlardan mustaqil)
-  ai.py             AI qatlami: Gemini va Claude (matn, rasm, tuzilmali javob, qayta urinish)
-  db.py             SQLite: foydalanuvchilar, buyurtmalar, kunlik limit
-  generators/       document (referat/mustaqil), written (yozma ish), exam (test javoblari), docx_builder, presentation
-tests/smoke.py      soxta AI bilan fayl generatorlarini tekshiradi (tarmoq kerak emas)
-tests/test_ai.py    AI qatlami va sozlamalar mantig‘ini tekshiradi (tarmoq kerak emas)
-tests/test_flow.py  buyurtma oqimlarini (referat, yozma ish, test, limit, xatolar) soxta Telegram bilan tekshiradi
+  main.py          ishga tushirish, middleware va routerlar
+  config.py        .env sozlamalari
+  ai.py            AI qatlami: Gemini / Claude (matn, rasm, audio, tuzilmali javob, qayta urinish)
+  db.py            SQLite: foydalanuvchilar, buyurtmalar (+payload), kanallar, sozlamalar
+  billing.py       limit, bonus hisobi
+  subs.py          kanal a’zoligini tekshirish va kanal qo‘shish
+  middlewares.py   obuna darvozasi + referal havolasi
+  pipeline.py      buyurtma -> fayl, qayta chizish, tahrirlash
+  handlers/        menu, orders, extras, results, admin, fallback
+  generators/      document, written, exam, study, presentation, docx_builder, files, serialize
+tests/             test_ai, test_core, test_flow, smoke (tarmoq kerak emas, soxta AI va Telegram bilan)
 ```
+Testlar: `python -m tests.test_ai && python -m tests.test_core && python -m tests.test_flow && python -m tests.smoke`.
 
-## Keyingi qadamlar (to‘lov)
-Hozir hammasi bepul, faqat kunlik limit bor. To‘lov qo‘shish uchun `handlers._left()` ni
-o‘zgartirasiz (Click/Payme to‘lovidan keyin balans yoki obuna tekshiruvi) — boshqa joyga tegish shart emas.
+## Sifat haqida eslatma
+Adabiyotlar ro‘yxati va test javoblarida xato bo‘lishi mumkin — bot har faylda tekshirishni eslatadi.
+Haqiqiy aiogram / Gemini / Claude chaqiruvlari sinov muhitida tarmoqsiz tekshirilgan (soxta ob’ektlar bilan); birinchi ishga tushirishda real sinov qiling.
 
-## Sifat bo‘yicha eslatma
-Model adabiyotlar ro‘yxatini faqat aniq bilgan manbalardan tuzishga majbur qilinadi, lekin baribir
-xato bo‘lishi mumkin — bot har fayl bilan foydalanuvchiga tekshirishni eslatadi.
+## To‘lov (keyingi qadam)
+Hozir hammasi bepul. To‘lov qo‘shish uchun `billing.py` dagi limit/bonus mantig‘iga Click/Payme balansini ulaysiz.

@@ -21,13 +21,17 @@ class AIBusy(AIError):
     """Limit tugagan yoki xizmat band (429/503/529) — birozdan keyin qayta urinish kerak."""
 
 
+class AIUnsupported(AIError):
+    """Tanlangan AI provayder bu turdagi kirishni (masalan, ovoz) qo‘llab-quvvatlamaydi."""
+
+
 class AIClient(Protocol):
     async def text(
         self,
         system: str,
         user: str,
         max_tokens: int,
-        images: list[tuple[bytes, str]] | None = None,
+        images: list[tuple[bytes, str]] | None = None,  # (bayt, mime): rasm yoki audio (faqat Gemini)
     ) -> str: ...
 
     async def structured(
@@ -112,6 +116,8 @@ class ClaudeAI:
     ) -> str:
         content: list[dict[str, Any]] = []
         for data, media_type in images or []:
+            if not media_type.startswith("image/"):
+                raise AIUnsupported(f"Claude {media_type} turini qabul qilmaydi")
             content.append(
                 {
                     "type": "image",
