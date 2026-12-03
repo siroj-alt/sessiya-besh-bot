@@ -34,7 +34,9 @@ async def main() -> None:
     _cleanup_old_files(settings.out_dir)
 
     db = Database(settings.db_path)
-    ai = create_ai(settings.ai_provider, settings.ai_api_key, settings.ai_model, settings.max_parallel_ai)
+    ai = create_ai(
+        settings.ai_provider, settings.ai_api_key, settings.ai_model, settings.max_parallel_ai, settings.ai_fallbacks
+    )
 
     bot = Bot(token=settings.bot_token, default=DefaultBotProperties(parse_mode=ParseMode.HTML))
     dp = Dispatcher(storage=MemoryStorage())
@@ -45,7 +47,12 @@ async def main() -> None:
         dp.include_router(r)
 
     await bot.delete_webhook(drop_pending_updates=True)
-    logging.info("Bot ishga tushdi (AI: %s, model: %s)", settings.ai_provider, settings.ai_model)
+    logging.info(
+        "Bot ishga tushdi (AI: %s, model: %s, zaxira: %s)",
+        settings.ai_provider,
+        settings.ai_model,
+        ", ".join(settings.ai_fallbacks) or "yo‘q",
+    )
     await dp.start_polling(bot, db=db, ai=ai, settings=settings)
 
 

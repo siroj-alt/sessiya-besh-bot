@@ -232,7 +232,7 @@ async def drain():
 
 
 def mk_settings(tmp, limit=3, light=15):
-    return Settings("t", "gemini", "k", "m", frozenset({999}), limit, light, 2, 1, 3,
+    return Settings("t", "gemini", "k", "m", (), frozenset({999}), limit, light, 2, 1, 3,
                     Path(tmp) / "db.sqlite3", Path(tmp) / "out")
 
 
@@ -250,7 +250,7 @@ class Env:
         await self.db.upsert_user(uid, f"u{uid}", f"User {uid}", **kw)
         return user(uid)
 
-    async def doc_flow(self, kind, u, log, ai=None, topic="Sun’iy intellekt"):
+    async def doc_flow(self, kind, u, log, ai=None, topic="Sun’iy intellekt", size=None, density="mid"):
         fsm = self.fsm(u.id)
         m = lambda text: Msg(u, text, log=log)  # noqa: E731
         await M.btn_kind(m({"referat": T.BTN_REFERAT, "mustaqil": T.BTN_MUSTAQIL, "taqdimot": T.BTN_TAQDIMOT}[kind]),
@@ -260,7 +260,15 @@ class Env:
         await O.got_subject(m("Pedagogika"), fsm)
         await O.got_topic(m(topic), fsm)
         anchor = Msg(u, log=log)
-        await O.got_size(CB(u, f"size:{ {'referat': 8, 'mustaqil': 10, 'taqdimot': 12}[kind] }", anchor), fsm)
+        if size is None:
+            await O.got_size(CB(u, f"size:{ {'referat': 8, 'mustaqil': 10, 'taqdimot': 12}[kind] }", anchor), fsm)
+        else:  # «✍️ Boshqa son» orqali qo‘lda
+            await O.got_size(CB(u, "size:custom", anchor), fsm)
+            assert fsm.state is Flow.size_custom
+            await O.got_size_custom(m(size), fsm)
+        if kind == "taqdimot":
+            assert fsm.state is Flow.density, fsm.state
+            await O.got_density(CB(u, f"dens:{density}", anchor), fsm)
         await O.got_lang(CB(u, "lang:uz", anchor), fsm)
         await O.got_titul(m("TATU\nDI-21\nSiroj\nProf. Aliyev"), fsm)
         assert fsm.state is Flow.confirm, fsm.state
@@ -322,6 +330,44 @@ async def t_documents(env: Env):
     await M.btn_kind(Msg(u3, T.BTN_REFERAT, log=log3), FSM(), env.db, env.st)
     assert log3 == [T.BUSY]
     C.ACTIVE.discard(3)
+
+
+async def t_custom_size(env: Env):
+    """«✍️ Boshqa son» bilan hajm, taqdimotda ma’lumot miqdori, noto‘g‘ri sonlar."""
+    u, log = await env.new_user(999), []  # admin: limit yo‘q
+    assert await env.doc_flow("taqdimot", u, log, size="18 ta slayd", density="high")
+    oid = await last_order_id(env.db, 999)
+    order = await env.db.get_order(oid)
+    assert order["payload"]["data"]["size"] == 18 and order["payload"]["data"]["density"] == "high"
+    assert len(order["payload"]["content"]["slides"]) == 15  # 18 - titul - reja - rahmat
+    assert "5-7 bullets" in env.ai.last_deck_prompt
+    assert any("Ma’lumot: 🔶 Ko‘p" in x for x in log), log
+
+    log.clear()
+    assert await env.doc_flow("taqdimot", u, log, density="low")
+    assert "2-3 bullets" in env.ai.last_deck_prompt
+    log.clear()
+    assert await env.doc_flow("referat", u, log, size="25")
+    order = await env.db.get_order(await last_order_id(env.db, 999))
+    assert order["payload"]["data"]["size"] == 25 and "density" not in order["payload"]["data"]
+
+    # noto‘g‘ri qiymatlar: holat o‘zgarmaydi, ogohlantiriladi
+    fsm, log = env.fsm(5), []
+    u5 = await env.new_user(5)
+    await M.btn_kind(Msg(u5, T.BTN_TAQDIMOT, log=log), fsm, env.db, env.st)
+    await O.got_subject(Msg(u5, "Fizika", log=log), fsm)
+    await O.got_topic(Msg(u5, "Optika", log=log), fsm)
+    anchor = Msg(u5, log=log)
+    await O.got_size(CB(u5, "size:custom", anchor), fsm)
+    for bad in ("3", "31", "ko‘p", "100500"):
+        log.clear()
+        await O.got_size_custom(Msg(u5, bad, log=log), fsm)
+        assert fsm.state is Flow.size_custom and log and "6 dan 30 gacha" in log[0], (bad, log)
+    await O.got_size_custom(Msg(u5, "6", log=log), fsm)
+    assert fsm.state is Flow.density
+    await O.got_density(CB(u5, "dens:hack", anchor), fsm)  # noma’lum qiymat
+    assert fsm.state is Flow.density
+    assert O.parse_size("  12-bet") == 12 and O.parse_size("1234") is None and O.parse_size("yo‘q") is None
 
 
 async def t_written_and_test(env: Env):
@@ -847,7 +893,7 @@ async def t_misc():
 
 
 async def main():
-    for name in ("t_documents", "t_written_and_test", "t_referral_and_bonus", "t_gate", "t_results", "t_extras", "t_admin"):
+    for name in ("t_documents", "t_custom_size", "t_written_and_test", "t_referral_and_bonus", "t_gate", "t_results", "t_extras", "t_admin"):
         with tempfile.TemporaryDirectory() as tmp:
             env = Env(tmp)
             C.ACTIVE.clear()

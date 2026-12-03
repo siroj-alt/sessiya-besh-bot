@@ -81,18 +81,25 @@ class FakeAI:
         if tool_name == "submit_slides":
             m = re.search(r"exactly (\d+) content slides", user)
             n = int(m.group(1)) if m else 6
+            dm = re.search(r"have (\d)-(\d) bullets \(each at most (\d+) words\)", user)
+            nb, words = (int(dm.group(2)), int(dm.group(3))) if dm else (4, 6)
+            base = ["Tushuncha", "va", "uning", "ta’rifi", "asosiy", "bosqichlari", "amaliy", "misollar",
+                    "afzalliklari", "cheklovlari", "hamda", "zamonaviy", "qo‘llanish", "sohalari"]
+            filler = (base * 3)[: max(3, words - 2)]
+            bullets = [f"{i + 1}-punkt: " + " ".join(filler) for i in range(nb)] if dm else [
+                "Tushuncha va uning ta’rifi",
+                "Rivojlanishning asosiy bosqichlari",
+                "Amaliyotdagi qo‘llanish misollari",
+                "Afzalliklari va cheklovlari",
+            ]
+            self.last_deck_prompt = user
             return {
                 "title": "Sun’iy intellektning ta’limdagi o‘rni",
                 "subtitle": "Imkoniyatlar, xavflar va amaliy qo‘llanish",
                 "slides": [
                     {
                         "title": f"Asosiy g‘oya {i}",
-                        "bullets": [
-                            "Tushuncha va uning ta’rifi",
-                            "Rivojlanishning asosiy bosqichlari",
-                            "Amaliyotdagi qo‘llanish misollari",
-                            "Afzalliklari va cheklovlari",
-                        ],
+                        "bullets": list(bullets),
                         "notes": "Bu slaydda asosiy g‘oya tushuntiriladi. Misollar bilan mustahkamlanadi.",
                     }
                     for i in range(1, n + 1)

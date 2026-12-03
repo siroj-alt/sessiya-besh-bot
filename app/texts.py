@@ -55,7 +55,17 @@ ASK_TOPIC_MUSTAQIL = (
 )
 ASK_TOPIC_TAQDIMOT = "Taqdimot mavzusini yozing.\nMasalan: <i>Fotosintez jarayoni</i>"
 ASK_SIZE_PAGES = "Hajmi qancha bo‘lsin?"
-ASK_SIZE_SLIDES = "Nechta slayd kerak?"
+ASK_SIZE_SLIDES = "Nechta slayd kerak? Tugmadan tanlang yoki «✍️ Boshqa son» ni bosib o‘zingiz yozing."
+BTN_CUSTOM_SIZE = "✍️ Boshqa son"
+ASK_SIZE_CUSTOM = "Nechta {unit} kerak? <b>{lo} dan {hi} gacha</b> son yozing.\nMasalan: <i>{example}</i>"
+SIZE_BAD = "Iltimos, {lo} dan {hi} gacha bo‘lgan son yozing (masalan: <i>{example}</i>)."
+ASK_DENSITY = (
+    "Slaydlarda ma’lumot qancha bo‘lsin?\n\n"
+    "🔹 <b>Kam</b> — 2–3 ta qisqa punkt, slayd toza va katta yozuvli\n"
+    "🔸 <b>O‘rtacha</b> — 3–5 ta punkt (ko‘pchilik uchun mos)\n"
+    "🔶 <b>Ko‘p</b> — 5–7 ta batafsil punkt, ta’riflar va misollar bilan"
+)
+DENSITY_NAMES = {"low": "🔹 Kam", "mid": "🔸 O‘rtacha", "high": "🔶 Ko‘p"}
 ASK_LANG = "Qaysi tilda yozilsin?"
 ASK_TITUL_DOC = (
     "Titul varag‘i uchun ma’lumot yuboring — <b>har birini yangi qatordan</b>:\n"

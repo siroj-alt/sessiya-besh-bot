@@ -11,6 +11,13 @@ SIZES = {
     "taqdimot": [10, 12, 15, 20],
     "yozma": [2, 4, 6],
 }
+# «✍️ Boshqa son» bilan qo‘lda kiritish chegaralari (min, max)
+SIZE_RANGE = {
+    "referat": (5, 30),
+    "mustaqil": (5, 30),
+    "taqdimot": (6, 30),
+    "yozma": (1, 10),
+}
 
 
 def main_menu() -> ReplyKeyboardMarkup:
@@ -30,8 +37,18 @@ def size_kb(kind: str) -> InlineKeyboardMarkup:
     unit = "slayd" if kind == "taqdimot" else "bet"
     btns = [InlineKeyboardButton(text=f"{n} {unit}", callback_data=f"size:{n}") for n in SIZES[kind]]
     rows = [btns[i : i + 2] for i in range(0, len(btns), 2)]
+    rows.append([InlineKeyboardButton(text=T.BTN_CUSTOM_SIZE, callback_data="size:custom")])
     rows.append([InlineKeyboardButton(text=T.BTN_CANCEL, callback_data="cancel")])
     return InlineKeyboardMarkup(inline_keyboard=rows)
+
+
+def density_kb() -> InlineKeyboardMarkup:
+    return InlineKeyboardMarkup(
+        inline_keyboard=[
+            [InlineKeyboardButton(text=name, callback_data=f"dens:{code}") for code, name in T.DENSITY_NAMES.items()],
+            [InlineKeyboardButton(text=T.BTN_CANCEL, callback_data="cancel")],
+        ]
+    )
 
 
 def lang_kb() -> InlineKeyboardMarkup:
@@ -249,3 +266,7 @@ def admin_limits_kb(keys: list[str]) -> InlineKeyboardMarkup:
 
 def admin_broadcast_confirm_kb() -> InlineKeyboardMarkup:
     return _kb([[_btn("✅ Yuborish", "adm:bcgo"), _btn(T.BTN_CANCEL, "adm:home")]])
+
+
+def cancel_only_kb() -> InlineKeyboardMarkup:
+    return _kb([cancel_row()])

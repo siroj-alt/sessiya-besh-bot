@@ -7,7 +7,7 @@ from pathlib import Path
 from pptx import Presentation
 from pptx.dml.color import RGBColor
 from pptx.enum.shapes import MSO_SHAPE
-from pptx.enum.text import MSO_ANCHOR, PP_ALIGN
+from pptx.enum.text import MSO_ANCHOR, MSO_AUTO_SIZE, PP_ALIGN
 from pptx.oxml.ns import qn
 from pptx.util import Inches, Pt
 
@@ -52,60 +52,101 @@ class DeckContent:
     slides: list[Slide] = field(default_factory=list)
 
 
-SLIDES_SCHEMA = {
-    "type": "object",
-    "properties": {
-        "title": {"type": "string", "description": "Presentation title"},
-        "subtitle": {"type": "string", "description": "One short line under the title"},
-        "slides": {
-            "type": "array",
-            "items": {
-                "type": "object",
-                "properties": {
-                    "title": {"type": "string", "description": "Slide title, max 8 words"},
-                    "bullets": {
-                        "type": "array",
-                        "items": {"type": "string"},
-                        "description": "3-5 short bullet points, each at most 14 words",
+DENSITY = {
+    # bullets: punktlar soni, words: bitta punktdagi so‘zlar, notes: izohdagi gaplar, tok: slaydga token
+    "low": {"bullets": "2-3", "max_bullets": 3, "words": 8, "notes": "1-2", "tok": 300,
+            "style": "Very concise: short keyword-style phrases, lots of white space."},
+    "mid": {"bullets": "3-5", "max_bullets": 5, "words": 14, "notes": "2-4", "tok": 450,
+            "style": "Balanced: short phrases that each carry one clear idea."},
+    "high": {"bullets": "5-7", "max_bullets": 7, "words": 22, "notes": "4-6", "tok": 750,
+             "style": "Detailed: each bullet is an informative sentence with a definition, mechanism, "
+                      "example, figure or comparison, so the slide can be studied without the speaker."},
+}
+DEFAULT_DENSITY = "mid"
+MIN_CONTENT_SLIDES = 3
+
+
+def slides_schema(density: str = DEFAULT_DENSITY) -> dict:
+    d = DENSITY.get(density, DENSITY[DEFAULT_DENSITY])
+    return {
+        "type": "object",
+        "properties": {
+            "title": {"type": "string", "description": "Presentation title"},
+            "subtitle": {"type": "string", "description": "One short line under the title"},
+            "slides": {
+                "type": "array",
+                "items": {
+                    "type": "object",
+                    "properties": {
+                        "title": {"type": "string", "description": "Slide title, max 8 words"},
+                        "bullets": {
+                            "type": "array",
+                            "items": {"type": "string"},
+                            "description": f"{d['bullets']} bullet points, each at most {d['words']} words",
+                        },
+                        "notes": {
+                            "type": "string",
+                            "description": f"{d['notes']} sentences the speaker can say for this slide",
+                        },
                     },
-                    "notes": {"type": "string", "description": "2-4 sentences the speaker can say for this slide"},
+                    "required": ["title", "bullets", "notes"],
                 },
-                "required": ["title", "bullets", "notes"],
             },
         },
-    },
-    "required": ["title", "slides"],
-}
+        "required": ["title", "slides"],
+    }
+
+
+SLIDES_SCHEMA = slides_schema()
 
 DECK_SYSTEM = """You design clear university presentations and write the speaker's script for them.
 Write everything in {language}.
-Rules: plain text only (no markdown). Each slide covers one idea; bullets are short phrases, not full paragraphs.
+Rules: plain text only (no markdown). Each slide covers one idea.
+Amount of text on slides: {style}
 Never invent statistics, dates or quotations; use only well-established facts.
 The speaker notes are what the student can read aloud for that slide, in a natural spoken style."""
 
 
+def content_slide_count(total_slides: int) -> int:
+    """Umumiy slaydlar sonidan mazmun slaydlari: titul, reja va yakuniy «rahmat» slaydlari ayriladi."""
+    return max(MIN_CONTENT_SLIDES, total_slides - 3)
+
+
 async def generate_deck(
-    ai: AIClient, subject: str, topic: str, total_slides: int, lang: str, extra: str | None = None
+    ai: AIClient,
+    subject: str,
+    topic: str,
+    total_slides: int,
+    lang: str,
+    extra: str | None = None,
+    density: str = DEFAULT_DENSITY,
 ) -> DeckContent:
-    n_content = max(5, total_slides - 3)  # titul, reja va yakuniy slaydlar alohida qo‘shiladi
+    d = DENSITY.get(density, DENSITY[DEFAULT_DENSITY])
+    n_content = content_slide_count(total_slides)
     extra_line = f"\nStudent's own requirements (follow them): {extra}" if extra else ""
     data = await ai.structured(
-        system=DECK_SYSTEM.format(language=LANG_NAMES[lang]),
+        system=DECK_SYSTEM.format(language=LANG_NAMES[lang], style=d["style"]),
         user=(
             f"Subject (course): {subject}\nTopic: {topic}{extra_line}\n\n"
             f"Create exactly {n_content} content slides in a logical order: start with the basic concepts, "
             "move to the main ideas, examples or applications, and make the LAST slide a summary of key "
-            "conclusions. Do not create a title slide, an agenda slide or a thank-you slide."
+            "conclusions. Do not create a title slide, an agenda slide or a thank-you slide.\n"
+            f"Every slide must have {d['bullets']} bullets (each at most {d['words']} words) "
+            f"and {d['notes']} sentences of speaker notes."
         ),
         tool_name="submit_slides",
         description="Submit the presentation slides",
-        schema=SLIDES_SCHEMA,
-        max_tokens=min(8000, 450 * n_content + 800),
+        schema=slides_schema(density),
+        max_tokens=min(16000, d["tok"] * n_content + 800),
     )
     slides = [
-        Slide(s["title"].strip(), [b.strip() for b in s.get("bullets", []) if b.strip()][:6], s.get("notes", "").strip())
+        Slide(
+            s["title"].strip(),
+            [b.strip() for b in s.get("bullets", []) if isinstance(b, str) and b.strip()][: d["max_bullets"] + 1],
+            (s.get("notes") or "").strip(),
+        )
         for s in data.get("slides", [])
-        if s.get("title")
+        if isinstance(s, dict) and s.get("title")
     ]
     if not slides:
         raise ValueError("Slaydlar yaratilmadi")
@@ -187,6 +228,23 @@ def _title_slide(prs, deck: DeckContent, info: TitleInfo, lang: str, th: Theme) 
             _style_run(r, 16, th.soft)
 
 
+def _bullet_font(bullets: list[str]) -> tuple[int, int]:
+    """Matn miqdoriga qarab (shrift o‘lchami, punktlar orasidagi bo‘shliq) — 4.8 dyuymli maydonga sig‘sin."""
+    chars = sum(len(b) for b in bullets)
+    n = len(bullets)
+    if chars < 220 and n <= 4:
+        return 28, 14
+    if chars < 340 and n <= 5:
+        return 24, 12
+    if chars < 520 and n <= 6:
+        return 21, 10
+    if chars < 760:
+        return 19, 8
+    if chars < 1150:
+        return 17, 6
+    return 15, 4
+
+
 def _content_slide(prs, title: str, bullets: list[str], notes: str, number: int, th: Theme) -> None:
     s = prs.slides.add_slide(prs.slide_layouts[6])
     W, H = prs.slide_width, prs.slide_height
@@ -198,12 +256,12 @@ def _content_slide(prs, title: str, bullets: list[str], notes: str, number: int,
     _style_run(r, 32 if len(title) <= 40 else 26, th.primary, True)
     _rect(s, Inches(0.85), Inches(1.6), Inches(1.0), Inches(0.07), th.accent)
 
-    total_chars = sum(len(b) for b in bullets)
-    size = 28 if total_chars < 220 and len(bullets) <= 4 else 24 if total_chars < 340 else 21
+    size, gap = _bullet_font(bullets)
     _, bf = _textbox(s, Inches(0.85), Inches(1.95), Inches(11.5), Inches(4.8))
+    bf.auto_size = MSO_AUTO_SIZE.TEXT_TO_FIT_SHAPE  # zaxira: sig‘masa PowerPoint o‘zi kichraytiradi
     for i, b in enumerate(bullets):
         p = bf.paragraphs[0] if i == 0 else bf.add_paragraph()
-        p.space_after = Pt(14)
+        p.space_after = Pt(gap)
         p.line_spacing = 1.05
         r = p.add_run()
         r.text = b

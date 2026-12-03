@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import re
 from dataclasses import dataclass
 
 LANG_NAMES = {
@@ -75,5 +76,14 @@ class TitleInfo:
         if not raw:
             return cls()
         lines = [ln.strip() for ln in raw.splitlines() if ln.strip()]
+        if len(lines) == 1:
+            # Hammasi bitta qatorda: «1) TATU 2) DI-21 3) Siroj 4) Aliyev» yoki «TATU, DI-21, Siroj, Aliyev»
+            parts = [x.strip() for x in re.split(r"(?:^|\s)[1-4]\s*[).]\s*", lines[0]) if x.strip()]
+            if len(parts) < 2:
+                parts = [x.strip() for x in re.split(r"\s*[;|]\s*", lines[0]) if x.strip()]
+            if len(parts) >= 2:
+                lines = parts
+        # «1) Universitet» kabi raqamlarni olib tashlaymiz
+        lines = [re.sub(r"^[1-4]\s*[).]\s*", "", ln).strip() for ln in lines][:4]
         lines += [""] * (4 - len(lines))
         return cls(university=lines[0], group=lines[1], student=lines[2], teacher=lines[3])

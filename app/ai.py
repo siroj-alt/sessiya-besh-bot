@@ -7,7 +7,8 @@ import json
 import logging
 import random
 import re
-from typing import Any, Awaitable, Callable, Protocol, TypeVar
+import time
+from typing import Any, Awaitable, Callable, Protocol, Sequence, TypeVar
 
 log = logging.getLogger(__name__)
 T = TypeVar("T")
@@ -46,6 +47,16 @@ class AIClient(Protocol):
 
 
 RETRY_CODES = {429, 500, 502, 503, 504, 529}
+MAX_WAIT_S = 45.0  # server shundan uzoqroq kutishni so‘rasa, kutib o‘tirmay boshqa modelga o‘tamiz
+MODEL_COOLDOWN_S = 3600.0  # kunlik kvotasi tugagan model shuncha vaqt chetlab o‘tiladi
+
+
+class _SwitchModel(Exception):
+    """Bu modelda hozir ishlab bo‘lmaydi (kunlik kvota tugagan, model topilmadi) — keyingisiga o‘tish kerak."""
+
+    def __init__(self, reason: str, cooldown: bool) -> None:
+        super().__init__(reason)
+        self.cooldown = cooldown
 
 
 def _status(exc: BaseException) -> int | None:
@@ -56,8 +67,35 @@ def _status(exc: BaseException) -> int | None:
     return None
 
 
+def _error_text(exc: BaseException) -> str:
+    parts = [str(exc)]
+    details = getattr(exc, "details", None)
+    if details:
+        parts.append(str(details))
+    return " ".join(parts)
+
+
+def _retry_after(text: str) -> float | None:
+    """Gemini 429 xabaridagi «Please retry in 34.5s» yoki retryDelay: '34s' qiymatini o‘qiydi."""
+    m = re.search(r"retry in ([\d.]+)\s*s", text, re.IGNORECASE) or re.search(
+        r"retryDelay['\"]?\s*[:=]\s*['\"]?([\d.]+)s", text
+    )
+    try:
+        return float(m.group(1)) if m else None
+    except ValueError:
+        return None
+
+
+def _quota_exhausted(text: str) -> bool:
+    """Kunlik (yoki umuman berilmagan, limit: 0) kvota — kutish foyda bermaydi."""
+    t = text.lower()
+    return "perday" in t or "per day" in t or "per_day" in t or re.search(r"limit:\s*0\b", t) is not None
+
+
 async def _retry(fn: Callable[[], Awaitable[T]], attempts: int = 4, base_delay: float = 3.0) -> T:
-    """Vaqtincha xatolarda (429/5xx) kutib, qayta urinadi. Tugasa AIBusy ko‘taradi."""
+    """Vaqtincha xatolarda (429/5xx) kutib, qayta urinadi. Tugasa AIBusy ko‘taradi.
+
+    Kunlik kvota tugagani yoki model topilmagani aniq bo‘lsa — darhol _SwitchModel (kutish befoyda)."""
     for i in range(attempts):
         try:
             return await fn()
@@ -65,12 +103,20 @@ async def _retry(fn: Callable[[], Awaitable[T]], attempts: int = 4, base_delay: 
             raise
         except Exception as exc:
             code = _status(exc)
+            text = _error_text(exc)
+            if code == 404:
+                raise _SwitchModel(f"model topilmadi: {text[:300]}", cooldown=True) from exc
             if code not in RETRY_CODES:
                 raise
+            if code == 429 and _quota_exhausted(text):
+                raise _SwitchModel(f"kvota tugagan: {text[:300]}", cooldown=True) from exc
+            hinted = _retry_after(text) if code == 429 else None
+            if hinted is not None and hinted > MAX_WAIT_S:
+                raise _SwitchModel(f"{hinted:.0f} s kutish so‘raldi", cooldown=False) from exc
             if i == attempts - 1:
-                raise AIBusy(f"AI xizmati band (kod {code})") from exc
-            delay = base_delay * (2**i) + random.random()
-            log.warning("AI vaqtincha xato (kod %s), %.1f s dan keyin qayta uriniladi", code, delay)
+                raise AIBusy(f"AI xizmati band (kod {code}): {text[:300]}") from exc
+            delay = (hinted + 1.0) if hinted is not None else base_delay * (2**i) + random.random()
+            log.warning("AI vaqtincha xato (kod %s), %.1f s dan keyin qayta uriniladi: %s", code, delay, text[:200])
             await asyncio.sleep(delay)
     raise AssertionError("unreachable")
 
@@ -167,17 +213,29 @@ class ClaudeAI:
 # ----------------------------------------------------------------------- Gemini
 
 class GeminiAI:
-    """Google Gemini (rasmiy `google-genai` SDK). Bepul rejada ham ishlaydi."""
+    """Google Gemini (rasmiy `google-genai` SDK). Bepul rejada ham ishlaydi.
 
-    def __init__(self, api_key: str, model: str, max_parallel: int = 4) -> None:
+    Bepul rejada har bir model uchun alohida kunlik/daqiqalik kvota bor. Asosiy model kvotasi tugasa,
+    zaxira modellarga (fallbacks) navbat bilan o‘tadi; kvotasi tugagan model bir soat chetlab o‘tiladi."""
+
+    def __init__(self, api_key: str, model: str, max_parallel: int = 4, fallbacks: Sequence[str] = ()) -> None:
         from google import genai  # kechiktirilgan import
 
         self._client = genai.Client(api_key=api_key)
-        self._model = model
+        self._init_models(model, fallbacks)
         self._sem = asyncio.Semaphore(max_parallel)
+
+    def _init_models(self, model: str, fallbacks: Sequence[str]) -> None:
+        self._models = [model] + [m for m in dict.fromkeys(fallbacks) if m and m != model]
+        self._cooldown: dict[str, float] = {}
+
+    @property
+    def _model(self) -> str:
+        return self._models[0]
 
     async def _generate_raw(
         self,
+        model: str,
         system: str,
         contents: list[Any],
         max_tokens: int,
@@ -192,9 +250,7 @@ class GeminiAI:
             max_output_tokens=min(60000, max_tokens * 2 + 6000),
             response_mime_type="application/json" if json_mode else None,
         )
-        resp = await self._client.aio.models.generate_content(
-            model=self._model, contents=contents, config=config
-        )
+        resp = await self._client.aio.models.generate_content(model=model, contents=contents, config=config)
         text = (resp.text or "").strip()
         if not text:
             reason = ""
@@ -203,9 +259,29 @@ class GeminiAI:
             raise AIError(f"Gemini bo‘sh javob qaytardi {reason}".strip())
         return text
 
+    def _order(self) -> list[str]:
+        now = time.monotonic()
+        ready = [m for m in self._models if self._cooldown.get(m, 0.0) <= now]
+        resting = [m for m in self._models if m not in ready]
+        return ready + resting  # hammasi «dam olayotgan» bo‘lsa ham baribir urinib ko‘ramiz
+
     async def _generate(self, system, contents, max_tokens, json_mode) -> str:
         async with self._sem:
-            return await _retry(lambda: self._generate_raw(system, contents, max_tokens, json_mode))
+            last: Exception | None = None
+            for model in self._order():
+                try:
+                    return await _retry(
+                        lambda m=model: self._generate_raw(m, system, contents, max_tokens, json_mode), attempts=3
+                    )
+                except _SwitchModel as exc:
+                    if exc.cooldown:
+                        self._cooldown[model] = time.monotonic() + MODEL_COOLDOWN_S
+                    log.warning("Gemini %s ishlamadi (%s) — keyingi modelga o‘tiladi", model, exc)
+                    last = exc
+                except AIBusy as exc:
+                    log.warning("Gemini %s band — keyingi modelga o‘tiladi: %s", model, exc)
+                    last = exc
+            raise AIBusy(f"Barcha Gemini modellari band yoki kvotasi tugagan: {last}") from last
 
     async def text(
         self,
@@ -245,9 +321,11 @@ class GeminiAI:
         raise AIError("Gemini yaroqsiz JSON qaytardi")
 
 
-def create_ai(provider: str, api_key: str, model: str, max_parallel: int) -> AIClient:
+def create_ai(
+    provider: str, api_key: str, model: str, max_parallel: int, fallbacks: Sequence[str] = ()
+) -> AIClient:
     if provider == "gemini":
-        return GeminiAI(api_key, model, max_parallel)
+        return GeminiAI(api_key, model, max_parallel, fallbacks)
     if provider == "claude":
         return ClaudeAI(api_key, model, max_parallel)
     raise ValueError(f"Noma’lum AI_PROVIDER: {provider} (gemini yoki claude bo‘lishi kerak)")

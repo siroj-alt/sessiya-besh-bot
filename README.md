@@ -7,8 +7,8 @@ Interfeys o‘zbekcha; hujjat tillari: o‘zbekcha (lotin), ruscha, inglizcha.
 ## Imkoniyatlar
 | Bo‘lim | Natija |
 |---|---|
-| 📄 Referat / 📝 Mustaqil ish | DOCX: titul, reja, kirish, bo‘limlar, xulosa, adabiyotlar. Times New Roman 14, 1.5 oraliq, sahifa raqami |
-| 📊 Taqdimot | PPTX 16:9, **5 ta mavzu** (ko‘k, yashil, qora, qizil, binafsha), har slaydda izoh. Mavzuni tayyor taqdimotdan keyin ham AI sarflamasdan almashtirish mumkin |
+| 📄 Referat / 📝 Mustaqil ish | Hajm tugmadan yoki qo‘lda (5–30 bet). DOCX: titul, reja, kirish, bo‘limlar, xulosa, adabiyotlar. Times New Roman 14, 1.5 oraliq, sahifa raqami |
+| 📊 Taqdimot | PPTX 16:9, slaydlar soni tugmadan yoki **qo‘lda (6–30)**, ma’lumot miqdori **Kam / O‘rtacha / Ko‘p**, **5 ta mavzu** (ko‘k, yashil, qora, qizil, binafsha), har slaydda izoh. Mavzuni tayyor taqdimotdan keyin ham AI sarflamasdan almashtirish mumkin |
 | ✅ Oraliq nazorat | **Test** — rasm(lar)dan javoblar ro‘yxati; **Yozma** — fan + mavzu + reja → javoblar DOCX |
 | 📚 Ma’ruzadan | PDF/DOCX/PPTX/TXT yuboriladi → **konspekt**, **shpargalka** (2 ustun), **savol-javob**, **Telegram quiz** (poll) |
 | 🧠 Savol / masala | Matn, rasm yoki **ovozli xabar** bilan masala yechish (ovoz faqat Gemini’da) |
@@ -53,10 +53,13 @@ Bot long-polling bilan ishlaydi. Docker: `docker build -t sessiyabeshbot . && do
 Northflank/Railway’da **worker** (port ochilmaydigan) servis, *Build context* `/`, kalitlar *Environment variables* ga, `/data` ga doimiy disk.
 
 ## Sozlamalar (.env)
-`AI_PROVIDER`, `AI_MODEL`, `ADMIN_IDS`, `DAILY_LIMIT` (3), `LIGHT_LIMIT` (15), `REF_REWARD` (2), `REF_WELCOME` (1), `MAX_PARALLEL_AI` (3), `DATA_DIR`. Tafsilot — `.env.example`.
+`AI_PROVIDER`, `AI_MODEL`, `AI_FALLBACK_MODELS`, `ADMIN_IDS`, `DAILY_LIMIT` (3), `LIGHT_LIMIT` (15), `REF_REWARD` (2), `REF_WELCOME` (1), `MAX_PARALLEL_AI` (3), `DATA_DIR`. Tafsilot — `.env.example`.
 
 ## Gemini bepul rejasi
-Chegaralar bor; oshsa bot kutib qayta urinadi, baribir bo‘lmasa «band» deydi va limit sarflanmaydi. Bepul rejada ma’lumot Google tomonidan ishlatilishi mumkin. Ko‘p foydalanuvchida billing yoqing yoki `AI_PROVIDER=claude`.
+Har bir modelning o‘z daqiqalik va kunlik kvotasi bor. Bot shunday ishlaydi:
+- daqiqalik chegara (429) — Google aytgan vaqtcha kutib qayta urinadi (45 soniyadan uzoq bo‘lsa kutmaydi);
+- kunlik kvota tugasa yoki model topilmasa — darhol keyingi zaxira modelga o‘tadi (`AI_FALLBACK_MODELS`), u modelni bir soat chetlab o‘tadi;
+- hamma modellar band bo‘lsa — foydalanuvchiga «band» deydi va limit sarflanmaydi. Sababi serverning loglarida yoziladi. Bepul rejada ma’lumot Google tomonidan ishlatilishi mumkin. Ko‘p foydalanuvchida billing yoqing yoki `AI_PROVIDER=claude`.
 
 ## Tuzilma
 ```

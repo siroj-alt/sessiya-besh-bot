@@ -4,6 +4,7 @@ from __future__ import annotations
 import asyncio
 import io
 import logging
+import re
 import time
 from pathlib import Path
 
@@ -20,8 +21,11 @@ from ..db import Database
 from ..generators.exam import answer_test
 from ..generators.written import parse_plan
 from ..keyboards import (
+    SIZE_RANGE,
     SIZES,
+    cancel_only_kb,
     confirm_kb,
+    density_kb,
     exam_menu_kb,
     lang_kb,
     plan_skip_kb,
@@ -78,6 +82,10 @@ def _summary(d: dict) -> str:
         f"Fan: {esc(d['subject'])}",
         f"Mavzu: {esc(d['topic'][:200])}{'…' if len(d['topic']) > 200 else ''}",
         f"Hajm: {d['size']} {_unit(d['kind'])}",
+    ]
+    if d["kind"] == "taqdimot":
+        lines.append(f"Ma’lumot: {T.DENSITY_NAMES[d.get('density', 'mid')]}")
+    lines += [
         f"Til: {T.LANG_NAMES[d['lang']]}",
     ]
     if d["kind"] == "yozma":
@@ -266,11 +274,42 @@ async def got_topic(message: Message, state: FSMContext) -> None:
     await _ask_size(message, state, kind)
 
 
+def _size_hint(kind: str) -> dict:
+    lo, hi = SIZE_RANGE[kind]
+    return {"unit": _unit(kind), "lo": lo, "hi": hi, "example": min(hi, max(lo, 18 if kind == "taqdimot" else 7))}
+
+
+def parse_size(text: str) -> int | None:
+    """«15», «15 ta», «15 slayd», «  15-bet» kabi yozuvlardan sonni oladi."""
+    m = re.match(r"\s*(\d{1,3})(?!\d)", text)
+    return int(m.group(1)) if m else None
+
+
+async def _after_size(target: Message, state: FSMContext, kind: str, edit: bool) -> None:
+    """Hajm tanlangach: taqdimotda — ma’lumot miqdori, qolganlarida — til."""
+    if kind == "taqdimot":
+        await state.set_state(Flow.density)
+        text, kb = T.ASK_DENSITY, density_kb()
+    else:
+        await state.set_state(Flow.lang)
+        text, kb = T.ASK_LANG, lang_kb()
+    if edit:
+        await target.edit_text(text, reply_markup=kb)
+    else:
+        await target.answer(text, reply_markup=kb)
+
+
 @router.callback_query(Flow.size, F.data.startswith("size:"))
 async def got_size(cb: CallbackQuery, state: FSMContext) -> None:
     kind = (await state.get_data())["kind"]
+    value = cb.data.split(":", 1)[1]
+    if value == "custom":
+        await state.set_state(Flow.size_custom)
+        await cb.message.edit_text(T.ASK_SIZE_CUSTOM.format(**_size_hint(kind)), reply_markup=cancel_only_kb())
+        await cb.answer()
+        return
     try:
-        n = int(cb.data.split(":", 1)[1])
+        n = int(value)
     except ValueError:
         await cb.answer()
         return
@@ -278,6 +317,29 @@ async def got_size(cb: CallbackQuery, state: FSMContext) -> None:
         await cb.answer()
         return
     await state.update_data(size=n)
+    await _after_size(cb.message, state, kind, edit=True)
+    await cb.answer()
+
+
+@router.message(Flow.size_custom, TEXT)
+async def got_size_custom(message: Message, state: FSMContext) -> None:
+    kind = (await state.get_data())["kind"]
+    lo, hi = SIZE_RANGE[kind]
+    n = parse_size(message.text)
+    if n is None or not lo <= n <= hi:
+        await message.answer(T.SIZE_BAD.format(**_size_hint(kind)), reply_markup=cancel_only_kb())
+        return
+    await state.update_data(size=n)
+    await _after_size(message, state, kind, edit=False)
+
+
+@router.callback_query(Flow.density, F.data.startswith("dens:"))
+async def got_density(cb: CallbackQuery, state: FSMContext) -> None:
+    density = cb.data.split(":", 1)[1]
+    if density not in T.DENSITY_NAMES:
+        await cb.answer()
+        return
+    await state.update_data(density=density)
     await state.set_state(Flow.lang)
     await cb.message.edit_text(T.ASK_LANG, reply_markup=lang_kb())
     await cb.answer()
@@ -327,7 +389,7 @@ async def skip_titul(cb: CallbackQuery, state: FSMContext) -> None:
     await cb.answer()
 
 
-@router.message(StateFilter(Flow.subject, Flow.topic, Flow.plan, Flow.titul))
+@router.message(StateFilter(Flow.subject, Flow.topic, Flow.plan, Flow.titul, Flow.size_custom))
 async def text_only(message: Message) -> None:
     await message.answer(T.TEXT_ONLY)
 

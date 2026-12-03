@@ -74,7 +74,7 @@ async def produce_order(
     out_dir: Path,
     progress: Progress | None = None,
 ) -> Built:
-    """data: kind, subject, topic, size, lang, titul/plan/theme (ixtiyoriy)."""
+    """data: kind, subject, topic, size, lang, titul/plan/theme/density (ixtiyoriy)."""
 
     async def say(code: str) -> None:
         if progress:
@@ -88,7 +88,9 @@ async def produce_order(
         content = await generate_document(ai, kind, subject, topic, int(data["size"]), lang, progress=say)
     elif kind == "taqdimot":
         await say("slides")
-        content = await generate_deck(ai, subject, topic, int(data["size"]), lang)
+        content = await generate_deck(
+            ai, subject, topic, int(data["size"]), lang, density=data.get("density") or "mid"
+        )
     elif kind == "yozma":
         content = await generate_written(
             ai, subject, topic, data.get("plan") or [], int(data["size"]), lang, progress=say

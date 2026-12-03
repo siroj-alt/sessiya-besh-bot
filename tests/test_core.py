@@ -28,7 +28,7 @@ from app.pipeline import edit_order, produce_order, render_order  # noqa: E402
 
 def mk_settings(tmp, **kw):
     base = dict(
-        bot_token="t", ai_provider="gemini", ai_api_key="k", ai_model="m", admin_ids=frozenset({999}),
+        bot_token="t", ai_provider="gemini", ai_api_key="k", ai_model="m", ai_fallbacks=(), admin_ids=frozenset({999}),
         daily_limit=2, light_limit=3, ref_reward=2, ref_welcome=1, max_parallel_ai=3,
         db_path=Path(tmp) / "db.sqlite3", out_dir=Path(tmp) / "out",
     )

@@ -11,20 +11,26 @@ from app.ai import AIBusy, AIError, GeminiAI, parse_json_object  # noqa: E402
 
 
 class FakeHTTPError(Exception):
-    def __init__(self, code):
-        super().__init__(f"http {code}")
+    def __init__(self, code, message=""):
+        super().__init__(f"{code} {message}".strip())
         self.code = code
 
 
-def make_gemini(sequence):
-    """_generate_raw o‘rniga ketma-ket javob/xato beradigan Gemini obyekti (SDK shart emas)."""
+def make_gemini(sequence, fallbacks=(), per_model=None):
+    """_generate_raw o‘rniga ketma-ket javob/xato beradigan Gemini obyekti (SDK shart emas).
+    per_model: {model: [javoblar...]} — har bir model uchun alohida ketma-ketlik."""
     g = GeminiAI.__new__(GeminiAI)
     g._sem = asyncio.Semaphore(2)
+    g._init_models("main", fallbacks)
     calls = []
+    counters: dict[str, int] = {}
 
-    async def raw(system, contents, max_tokens, json_mode):
-        calls.append(json_mode)
-        item = sequence[min(len(calls) - 1, len(sequence) - 1)]
+    async def raw(model, system, contents, max_tokens, json_mode):
+        calls.append((model, json_mode) if per_model is not None else json_mode)
+        seq = per_model.get(model, sequence) if per_model is not None else sequence
+        i = counters.get(model, 0)
+        counters[model] = i + 1
+        item = seq[min(i, len(seq) - 1)]
         if isinstance(item, Exception):
             raise item
         return item
@@ -75,7 +81,7 @@ async def main():
         await g.text("s", "u", 100)
         raise SystemExit("AIBusy kutilgan edi")
     except AIBusy:
-        assert len(calls) == 4
+        assert len(calls) == 3  # bitta modelda 3 urinish
 
     # --- 400 kabi xato qayta urinilmaydi
     g, calls = make_gemini([FakeHTTPError(400)])
@@ -84,6 +90,57 @@ async def main():
         raise SystemExit("xato kutilgan edi")
     except FakeHTTPError:
         assert len(calls) == 1
+
+    # --- kunlik kvota tugadi -> kutmasdan zaxira modelga o‘tadi va asosiy model «dam oladi»
+    daily = FakeHTTPError(429, "RESOURCE_EXHAUSTED quotaId: GenerateRequestsPerDayPerProjectPerModel-FreeTier")
+    g, calls = make_gemini([], fallbacks=("fb1", "fb2"), per_model={"main": [daily], "fb1": ["zaxira javob"]})
+    assert await g.text("s", "u", 100) == "zaxira javob"
+    assert calls == [("main", False), ("fb1", False)], calls
+    calls.clear()
+    assert await g.text("s", "u", 100) == "zaxira javob"  # asosiy model endi chetlab o‘tiladi
+    assert calls == [("fb1", False)], calls
+
+    # --- limit: 0 (bu modelga bepul kvota berilmagan) ham darhol almashtiradi
+    g, calls = make_gemini([], fallbacks=("fb1",), per_model={
+        "main": [FakeHTTPError(429, "Quota exceeded, limit: 0, model: main")], "fb1": ["ok"]})
+    assert await g.text("s", "u", 100) == "ok" and len(calls) == 2
+
+    # --- server «retry in 3s» desa shuncha kutadi (mos kutish), so‘ng muvaffaqiyat
+    waits = []
+
+    async def rec_sleep(t):
+        waits.append(t)
+
+    ai_mod.asyncio.sleep = rec_sleep
+    g, calls = make_gemini([FakeHTTPError(429, "Please retry in 3.2s."), "bo‘ldi"])
+    assert await g.text("s", "u", 100) == "bo‘ldi"
+    assert waits and 4.0 <= waits[0] <= 4.3, waits
+    # juda uzoq kutish so‘ralsa — kutmaydi, keyingi modelga o‘tadi
+    waits.clear()
+    g, calls = make_gemini([], fallbacks=("fb1",), per_model={
+        "main": [FakeHTTPError(429, "retryDelay: '120s'")], "fb1": ["tez javob"]})
+    assert await g.text("s", "u", 100) == "tez javob" and waits == []
+    ai_mod.asyncio.sleep = no_sleep
+
+    # --- 404 (model nomi xato) -> zaxira modelga
+    g, calls = make_gemini([], fallbacks=("fb1",), per_model={"main": [FakeHTTPError(404, "not found")], "fb1": ["ok"]})
+    assert await g.text("s", "u", 100) == "ok"
+
+    # --- hamma modellar band -> AIBusy, har birida 3 urinish
+    g, calls = make_gemini([FakeHTTPError(503)], fallbacks=("fb1",), per_model={})
+    try:
+        await g.text("s", "u", 100)
+        raise SystemExit("AIBusy kutilgan edi")
+    except AIBusy:
+        assert [m for m, _ in calls] == ["main"] * 3 + ["fb1"] * 3, calls
+
+    # --- hammasining kunlik kvotasi tugagan -> AIBusy (cheksiz aylanmaydi)
+    g, calls = make_gemini([daily], fallbacks=("fb1",), per_model={})
+    try:
+        await g.text("s", "u", 100)
+        raise SystemExit("AIBusy kutilgan edi")
+    except AIBusy:
+        assert len(calls) == 2
 
     # --- config
     from app import config
@@ -105,6 +162,12 @@ async def main():
     os.environ["ADMIN_IDS"] = "5, 7"
     s = config.load_settings()
     assert (s.ai_provider, s.ai_model, s.admin_ids) == ("gemini", "gemini-3.8-flash", frozenset({5, 7}))
+    assert s.ai_fallbacks and "gemini-3.8-flash" not in s.ai_fallbacks
+    os.environ["AI_FALLBACK_MODELS"] = "a, b, a, gemini-3.8-flash"
+    assert config.load_settings().ai_fallbacks == ("a", "b")
+    os.environ["AI_FALLBACK_MODELS"] = "none"
+    assert config.load_settings().ai_fallbacks == ()
+    del os.environ["AI_FALLBACK_MODELS"]
     os.environ.update(AI_PROVIDER="claude", ANTHROPIC_API_KEY="a")
     s = config.load_settings()
     assert (s.ai_provider, s.ai_model) == ("claude", "claude-sonnet-5-5")

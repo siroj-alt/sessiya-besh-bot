@@ -9,6 +9,8 @@ class Flow(StatesGroup):
     topic = State()
     plan = State()
     size = State()
+    size_custom = State()  # «✍️ Boshqa son» — hajmni qo‘lda yozish
+    density = State()  # taqdimot: slaydlarda ma’lumot miqdori
     lang = State()
     titul = State()
     confirm = State()
