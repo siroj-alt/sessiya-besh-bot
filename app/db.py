@@ -300,6 +300,13 @@ class Database:
 
         await self._run(op)
 
+    async def counts(self) -> dict[str, int]:
+        def op():
+            c = self._conn
+            return {t: c.execute(f"SELECT COUNT(*) FROM {t}").fetchone()[0] for t in ("users", "channels", "orders")}
+
+        return await self._run(op)
+
     async def set_order_message(self, order_id: int, chat_id: int, msg_id: int) -> None:
         def op():
             self._conn.execute("UPDATE orders SET chat_id=?, msg_id=? WHERE id=?", (chat_id, msg_id, order_id))

@@ -34,7 +34,20 @@ async def main() -> None:
     settings = load_settings()
     _cleanup_old_files(settings.out_dir)
 
+    db_existed = settings.db_path.exists()
     db = Database(settings.db_path)
+    counts = await db.counts()
+    if db_existed:
+        logging.info(
+            "Baza: %s (mavjud) — foydalanuvchilar: %d, kanallar: %d, buyurtmalar: %d",
+            settings.db_path, counts["users"], counts["channels"], counts["orders"],
+        )
+    else:
+        logging.warning(
+            "Baza: %s YANGI yaratildi. Agar bu birinchi ishga tushish bo‘lmasa — %s papkaga doimiy disk "
+            "(volume) ulanmagan: har deployda foydalanuvchilar, kanallar va bonuslar o‘chib ketadi!",
+            settings.db_path, settings.db_path.parent,
+        )
     ai = create_ai(
         settings.ai_provider, settings.ai_api_key, settings.ai_model, settings.max_parallel_ai, settings.ai_fallbacks
     )
