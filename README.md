@@ -35,6 +35,7 @@ Interfeys o‘zbekcha; hujjat tillari: o‘zbekcha (lotin), ruscha, inglizcha.
 2. Botda `/admin` → 📢 Kanallar → ➕ Kanal qo‘shish. Kanalni **postini forward qiling**, yoki `@username`, `https://t.me/...`, `-100...` ID yuboring.
 3. Yopiq kanalda taklif havolasini bot o‘zi yaratadi (yoki o‘zingiz yuborasiz).
 4. Majburiy kanal bo‘lsa, a’zo bo‘lmaganlar botdan foydalana olmaydi (adminlardan tashqari). Bonusli kanal — a’zo bo‘lib «🎁 Bonus» orqali bir marta bonus oladi.
+5. Tekshirish: `/admin` → 📢 Kanallar → **🩺 Majburiy obunani tekshirish** — har kanal bo‘yicha bot adminmi, havola bormi, va oddiy foydalanuvchi ko‘radigan xabar namunasi. Adminlarga talab ko‘rsatilmaydi, shuning uchun haqiqiy sinovni boshqa akkauntdan qiling.
 
 ## Ishga tushirish
 1. **Telegram token:** @BotFather → `/newbot` → token.
