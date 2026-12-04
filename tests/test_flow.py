@@ -513,6 +513,15 @@ async def t_gate(env: Env):
     btns = datas(kw["reply_markup"])
     assert "https://t.me/majburiy" in btns and "https://t.me/+abc" in btns and "sub:check" in btns
 
+    # server endigina ishga tushgan (monotonic soat ~0): baribir bloklanadi (avval 2 daqiqa hamma o‘tib ketardi)
+    real_mono = subs.time.monotonic
+    subs.time.monotonic = lambda: 5.0
+    try:
+        subs._ok_cache.clear()
+        assert await gate(handler, Msg(u, "x"), data) is None and called == []
+    finally:
+        subs.time.monotonic = real_mono
+
     # bitta kanalga a’zo bo‘ldi — yana bloklanadi
     env.bot.members[(-100111, 60)] = "member"
     assert await gate(handler, Msg(u, "x"), data) is None
@@ -558,6 +567,27 @@ async def t_gate(env: Env):
     await env.db.update_channel(ch2, active=0)
     subs.forget(62)
     assert await gate(handler, Msg(user(62), "x"), data) == "ok"
+    # --- admin uchun jonli tekshiruv (🩺): kanal majburiy emas -> «ishlamaydi»
+    text, working = await A.gate_report(env.bot, env.db, 999)
+    assert "ISHLAMAYDI" in text and working == [], text
+    # majburiy, lekin bot admin emas -> ❌ va sababi
+    await env.db.update_channel(cid, mandatory=1)
+    text, working = await A.gate_report(env.bot, env.db, 999)
+    assert "ADMIN EMAS" in text and "0 / 1" in text and working == [], text
+    # bot admin -> ishlayapti; namuna xabar tugmalari bilan yuboriladi
+    env.bot.bot_admin_in.add(-100111)
+    logt = []
+    cbt = CB(user(999), "adm:chtest", Msg(user(999), log=logt))
+    await A.adm_channels_test(cbt, env.fsm(999), env.bot, env.db)
+    joined = "\n".join(map(str, logt))
+    assert "1 / 1" in joined and "ishlayapti" in joined and T.SUB_REQUIRED in joined, logt
+    # havolasi yo‘q kanal -> ogohlantirish
+    await env.db.update_channel(ch2, active=1)
+    await env.db.update_channel(ch2, invite_link=None)
+    env.bot.bot_admin_in.add(-100222)
+    text, working = await A.gate_report(env.bot, env.db, 999)
+    assert "havola yo‘q" in text and len(working) == 2, text
+    env.bot.bot_admin_in.clear()
     await env.db.delete_channel(cid)
     await env.db.delete_channel(ch2)
 

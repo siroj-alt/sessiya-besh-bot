@@ -431,7 +431,7 @@ async def _run_order(
     settings: Settings,
 ) -> None:
     path: Path | None = None
-    last_edit = 0.0
+    last_edit = float("-inf")  # 0.0 emas: time.monotonic() server ishga tushganda kichik bo‘ladi
 
     async def progress(text: str) -> None:
         nonlocal last_edit

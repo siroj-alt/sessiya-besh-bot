@@ -11,16 +11,19 @@ from aiogram.fsm.context import FSMContext
 from aiogram.types import CallbackQuery, Message
 
 from .. import billing, subs
+from .. import texts as T
 from ..config import Settings
 from ..db import Database
 from ..keyboards import (
     admin_back_kb,
     admin_broadcast_confirm_kb,
     admin_channel_kb,
+    admin_channels_back_kb,
     admin_channels_kb,
     admin_confirm_delete_kb,
     admin_home_kb,
     admin_limits_kb,
+    gate_kb,
 )
 from ..states import AdminFlow
 from .common import esc, spawn
@@ -141,6 +144,63 @@ async def adm_channels(cb: CallbackQuery, state: FSMContext, db: Database) -> No
     )
     await cb.message.edit_text(text, reply_markup=admin_channels_kb(channels))
     await cb.answer()
+
+
+async def gate_report(bot: Bot, db: Database, admin_id: int) -> tuple[str, list[dict]]:
+    """Majburiy obuna jonli holati: qaysi kanallar ishlaydi, qaysilari yo‘q va nima uchun."""
+    channels = await db.list_channels()
+    gated = [c for c in channels if c["active"] and c["mandatory"]]
+    off = [c for c in channels if not (c["active"] and c["mandatory"])]
+    lines = ["🩺 <b>Majburiy obuna tekshiruvi</b>", ""]
+    working: list[dict] = []
+    if not gated:
+        lines.append(
+            "❌ <b>Majburiy obuna hozir ISHLAMAYDI</b>: «🔒 majburiy» va faol kanal yo‘q.\n"
+            "Kanalni oching va «🔒 Majburiy obuna» ni ✅ qiling (⏸ bo‘lsa — ▶️ Yoqish)."
+        )
+    for ch in gated:
+        admin = await subs.bot_is_admin(bot, ch["chat_id"])
+        url = subs.channel_url(ch)
+        you = await subs.check_member(bot, ch["chat_id"], admin_id)
+        if admin:
+            working.append(ch)
+        problems = []
+        if not admin:
+            problems.append("bot kanalda ADMIN EMAS — a’zolikni tekshira olmaydi, foydalanuvchilar to‘silmaydi")
+        if not url:
+            problems.append("havola yo‘q — foydalanuvchi kanalga o‘tish tugmasini ko‘rmaydi («🔗 Havolani o‘zgartirish»)")
+        mark = "✅" if not problems else ("⚠️" if admin else "❌")
+        lines.append(f"{mark} <b>{esc(ch['title'])}</b>")
+        lines += [f"   • {p}" for p in problems] or ["   • ishlayapti: a’zo bo‘lmaganlar botdan foydalana olmaydi"]
+        if you is not None:
+            lines.append(f"   • siz bu kanalga {'a’zosiz' if you else 'a’zo EMASSIZ'}")
+    if off:
+        lines.append("")
+        lines.append("Majburiy emas yoki to‘xtatilgan: " + ", ".join(esc(c["title"]) for c in off))
+    lines += [
+        "",
+        f"Natija: {len(working)} / {len(gated)} majburiy kanal ishlayapti." if gated else "",
+        "ℹ️ Siz administrator bo‘lganingiz uchun sizga obuna talabi <b>ko‘rsatilmaydi</b>. "
+        "Oddiy foydalanuvchi ko‘radigan xabar namunasi pastda — haqiqiy sinov uchun boshqa (admin bo‘lmagan) "
+        "akkauntdan botga yozing. Obuna bo‘lgan foydalanuvchi 2 daqiqagacha eslab qolinadi.",
+    ]
+    return "\n".join(x for x in lines if x is not None), working
+
+
+@router.callback_query(F.data == "adm:chtest")
+async def adm_channels_test(cb: CallbackQuery, state: FSMContext, bot: Bot, db: Database) -> None:
+    await state.clear()
+    await cb.answer("Tekshirilmoqda…")
+    text, working = await gate_report(bot, db, cb.from_user.id)
+    try:
+        await cb.message.edit_text(text, reply_markup=admin_channels_back_kb(), disable_web_page_preview=True)
+    except TelegramAPIError:  # matn o‘zgarmagan bo‘lsa Telegram xato qaytaradi
+        pass
+    if working:
+        await cb.message.answer(
+            "👁 <b>Namuna</b> — obuna bo‘lmagan foydalanuvchi shuni ko‘radi:\n\n" + T.SUB_REQUIRED,
+            reply_markup=gate_kb(working),
+        )
 
 
 @router.callback_query(F.data == "adm:chadd")

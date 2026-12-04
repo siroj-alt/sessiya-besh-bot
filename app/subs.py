@@ -14,6 +14,7 @@ from .db import Database
 log = logging.getLogger(__name__)
 
 CACHE_TTL_S = 120  # obuna bo‘lgan foydalanuvchini har xabarda qayta tekshirmaslik uchun
+NEVER = float("-inf")  # «hali bo‘lmagan» vaqt. 0 emas: time.monotonic() server ishga tushganda 0 dan boshlanishi mumkin
 _ok_cache: dict[tuple[int, int], float] = {}
 _warned: dict[int, float] = {}  # tekshirib bo‘lmagan kanal haqida logni spam qilmaslik uchun
 
@@ -52,7 +53,7 @@ async def check_member(bot, chat_id: int, user_id: int) -> bool | None:
         member = await bot.get_chat_member(chat_id, user_id)
     except TelegramAPIError as exc:
         now = time.monotonic()
-        if now - _warned.get(chat_id, 0) > 600:
+        if now - _warned.get(chat_id, NEVER) > 600:
             _warned[chat_id] = now
             log.warning("Kanal %s da obunani tekshirib bo‘lmadi (bot adminmi?): %s", chat_id, exc)
         return None
@@ -67,7 +68,7 @@ async def check_member(bot, chat_id: int, user_id: int) -> bool | None:
 async def _is_ok(bot, chat_id: int, user_id: int) -> bool:
     """Obuna talabi bajarilganmi (tekshirib bo‘lmasa — bloklamaymiz, bot ishlashda davom etadi)."""
     key = (chat_id, user_id)
-    if time.monotonic() - _ok_cache.get(key, 0) < CACHE_TTL_S:
+    if time.monotonic() - _ok_cache.get(key, NEVER) < CACHE_TTL_S:
         return True
     res = await check_member(bot, chat_id, user_id)
     if res is None:

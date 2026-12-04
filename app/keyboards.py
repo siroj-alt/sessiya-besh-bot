@@ -237,6 +237,8 @@ def admin_channels_kb(channels: list[dict]) -> InlineKeyboardMarkup:
         flags = ("🔒" if ch["mandatory"] else "") + (f"🎁+{ch['reward']}" if ch["reward"] else "") + ("" if ch["active"] else "⏸")
         rows.append([_btn(f"📢 {ch['title'][:30]} {flags}".strip(), f"adm:ch:{ch['id']}")])
     rows.append([_btn("➕ Kanal qo‘shish", "adm:chadd")])
+    if channels:
+        rows.append([_btn("🩺 Majburiy obunani tekshirish", "adm:chtest")])
     rows.append([_btn("⬅️ Admin panel", "adm:home")])
     return _kb(rows)
 
@@ -270,3 +272,7 @@ def admin_broadcast_confirm_kb() -> InlineKeyboardMarkup:
 
 def cancel_only_kb() -> InlineKeyboardMarkup:
     return _kb([cancel_row()])
+
+
+def admin_channels_back_kb() -> InlineKeyboardMarkup:
+    return _kb([[_btn("🔄 Qayta tekshirish", "adm:chtest")], [_btn("⬅️ Kanallar", "adm:ch")]])
