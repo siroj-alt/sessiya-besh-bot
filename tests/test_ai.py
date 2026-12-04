@@ -31,6 +31,8 @@ def make_gemini(sequence, fallbacks=(), per_model=None):
         i = counters.get(model, 0)
         counters[model] = i + 1
         item = seq[min(i, len(seq) - 1)]
+        if item == "HANG":  # javob umuman kelmaydi (tarmoq osilib qoldi)
+            await asyncio.Event().wait()
         if isinstance(item, Exception):
             raise item
         return item
@@ -141,6 +143,14 @@ async def main():
         raise SystemExit("AIBusy kutilgan edi")
     except AIBusy:
         assert len(calls) == 2
+
+    # --- AI so‘rovi osilib qoldi -> chegaradan keyin qayta urinadi, keyin zaxira modelga o‘tadi
+    old_to = ai_mod.AI_CALL_TIMEOUT_S
+    ai_mod.AI_CALL_TIMEOUT_S = 0.05
+    g, calls = make_gemini([], fallbacks=("fb1",), per_model={"main": ["HANG"], "fb1": ["HANG", "nihoyat"]})
+    assert await g.text("s", "u", 100) == "nihoyat"
+    assert [m for m, _ in calls] == ["main"] * 3 + ["fb1"] * 2, calls
+    ai_mod.AI_CALL_TIMEOUT_S = old_to
 
     # --- config
     from app import config

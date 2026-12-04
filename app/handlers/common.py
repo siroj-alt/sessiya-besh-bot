@@ -128,6 +128,7 @@ async def light_job(
     status = None
     try:
         status = await target.answer(status_text)
+        await db.set_order_message(order_id, status.chat.id, status.message_id)
         result = await asyncio.wait_for(work(), timeout)
     except Exception as exc:
         log.exception("Vazifa bajarilmadi (kind=%s, user=%s)", kind, uid)

@@ -592,6 +592,49 @@ async def t_gate(env: Env):
     await env.db.delete_channel(ch2)
 
 
+async def t_recovery(env: Env):
+    """Deploy/qayta ishga tushish: chala buyurtma yopiladi, limit band qolmaydi, bonus qaytadi, egasiga xabar."""
+    from app.recovery import recover_orphans
+
+    await env.new_user(80)
+    await env.db.add_bonus(80, 1)
+    limits = await billing.get_limits(env.db, env.st)
+    # kunlik limitni to‘ldiramiz: oxirgisi «running» holida qoladi (jarayon o‘ldirilgan)
+    ids = []
+    for i in range(limits.daily_limit):
+        ids.append(await billing.reserve(env.db, env.st, 80, "referat", f"Mavzu {i}"))
+    for oid in ids[:-1]:
+        await env.db.complete_order(oid, None, 0)
+    stuck = ids[-1]
+    await env.db.set_order_message(stuck, 80, 555)
+    bonus_order = await billing.reserve(env.db, env.st, 80, "referat", "SQL turlari")  # bonus hisobidan
+    assert bonus_order and (await env.db.get_user(80))["bonus"] == 0
+    await env.db.set_order_message(bonus_order, 80, 556)
+    light = await billing.reserve(env.db, env.st, 80, "konspekt", "x" * 200)  # xabar manzili hali yo‘q
+
+    env.bot.edits.clear()
+    sent_before = len(env.bot.sent)
+    n = await recover_orphans(env.bot, env.db, "bot qayta ishga tushdi")
+    assert n == 3, n
+    for oid in (stuck, bonus_order, light):
+        assert (await env.db.get_order(oid))["status"] == "failed"
+    assert (await env.db.get_user(80))["bonus"] == 1  # bonus qaytdi
+    assert env.bot.edits.count(T.STOPPED_MARK) == 2  # osilgan «tayyorlanmoqda…» xabarlari yangilandi
+    msgs = [t for c, t, _ in env.bot.sent[sent_before:] if c == 80]
+    assert len(msgs) == 3 and "«SQL turlari»" in msgs[1] and "…»" in msgs[2], msgs
+    # limit band qolmadi: yana buyurtma bera oladi (bonussiz, kunlik limitdan)
+    again = await billing.reserve(env.db, env.st, 80, "referat", "Yana")
+    assert again is not None and (await env.db.get_user(80))["bonus"] == 1
+    await env.db.complete_order(again, None, 0)
+    assert await recover_orphans(env.bot, env.db, "yana") == 0  # ikkinchi marta hech narsa qilmaydi
+
+    # «go» bosilganda xabar manzili bazaga yoziladi
+    log = []
+    assert await env.doc_flow("referat", await env.new_user(81), log)
+    order = await env.db.get_order(await last_order_id(env.db, 81))
+    assert order["chat_id"] == 81 and order["msg_id"] is not None
+
+
 async def t_results(env: Env):
     u, other = await env.new_user(70), await env.new_user(71)
     log = []
@@ -923,7 +966,7 @@ async def t_misc():
 
 
 async def main():
-    for name in ("t_documents", "t_custom_size", "t_written_and_test", "t_referral_and_bonus", "t_gate", "t_results", "t_extras", "t_admin"):
+    for name in ("t_documents", "t_custom_size", "t_written_and_test", "t_referral_and_bonus", "t_gate", "t_recovery", "t_results", "t_extras", "t_admin"):
         with tempfile.TemporaryDirectory() as tmp:
             env = Env(tmp)
             C.ACTIVE.clear()

@@ -48,6 +48,7 @@ class AIClient(Protocol):
 
 RETRY_CODES = {429, 500, 502, 503, 504, 529}
 MAX_WAIT_S = 45.0  # server shundan uzoqroq kutishni so‘rasa, kutib o‘tirmay boshqa modelga o‘tamiz
+AI_CALL_TIMEOUT_S = 150.0  # bitta AI so‘rovi osilib qolsa — kutmaymiz, qayta urinamiz yoki boshqa modelga o‘tamiz
 MODEL_COOLDOWN_S = 3600.0  # kunlik kvotasi tugagan model shuncha vaqt chetlab o‘tiladi
 
 
@@ -102,8 +103,8 @@ async def _retry(fn: Callable[[], Awaitable[T]], attempts: int = 4, base_delay: 
         except AIError:
             raise
         except Exception as exc:
-            code = _status(exc)
-            text = _error_text(exc)
+            code = 504 if isinstance(exc, TimeoutError) else _status(exc)
+            text = f"javob {AI_CALL_TIMEOUT_S:.0f} s ichida kelmadi" if isinstance(exc, TimeoutError) else _error_text(exc)
             if code == 404:
                 raise _SwitchModel(f"model topilmadi: {text[:300]}", cooldown=True) from exc
             if code not in RETRY_CODES:
@@ -271,7 +272,10 @@ class GeminiAI:
             for model in self._order():
                 try:
                     return await _retry(
-                        lambda m=model: self._generate_raw(m, system, contents, max_tokens, json_mode), attempts=3
+                        lambda m=model: asyncio.wait_for(
+                            self._generate_raw(m, system, contents, max_tokens, json_mode), AI_CALL_TIMEOUT_S
+                        ),
+                        attempts=3,
                     )
                 except _SwitchModel as exc:
                     if exc.cooldown:

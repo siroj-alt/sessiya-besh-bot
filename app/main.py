@@ -14,6 +14,7 @@ from .config import load_settings
 from .db import Database
 from .handlers import routers
 from .middlewares import GateMiddleware
+from .recovery import recover_orphans
 
 
 def _cleanup_old_files(out_dir, max_age_s: int = 3600) -> None:
@@ -46,7 +47,19 @@ async def main() -> None:
     for r in routers:
         dp.include_router(r)
 
-    await bot.delete_webhook(drop_pending_updates=True)
+    # Yangilanish paytida foydalanuvchilar yozgan xabarlar yo‘qolmasin (avval tashlab yuborilardi)
+    await bot.delete_webhook(drop_pending_updates=False)
+    # Oldingi jarayon o‘ldirilgan bo‘lsa (deploy, xato), uning chala ishlarini yopamiz va egalariga aytamiz
+    await recover_orphans(bot, db, "bot qayta ishga tushdi")
+
+    async def on_shutdown() -> None:
+        # Deploy jarayonni to‘xtatayotganda: hali ishlayotgan buyurtmalar egalariga darhol xabar beramiz
+        try:
+            await asyncio.wait_for(recover_orphans(bot, db, "bot to‘xtatildi"), 8)
+        except Exception:
+            logging.exception("To‘xtashda chala buyurtmalarni yopib bo‘lmadi")
+
+    dp.shutdown.register(on_shutdown)
     logging.info(
         "Bot ishga tushdi (AI: %s, model: %s, zaxira: %s)",
         settings.ai_provider,

@@ -263,3 +263,11 @@ WORK_SENT = "📂 Fayl qayta tayyorlandi."
 
 # ------------------------------------------------------------------ administrator
 ADMIN_ONLY = "Bu bo‘lim faqat administratorlar uchun."
+
+
+# Bot qayta ishga tushganda (yangilanish/deploy) chala qolgan ish
+STOPPED_MARK = "⏹ To‘xtatildi: bot qayta ishga tushdi."
+FAILED_RESTART = (
+    "⚠️ Bot yangilangani sababli <b>{what}</b> bo‘yicha ishingiz to‘xtab qoldi.\n"
+    "Limitingiz sarflanmadi — iltimos, buyurtmani qaytadan bering. Noqulaylik uchun uzr!"
+)

@@ -416,6 +416,7 @@ async def go(cb: CallbackQuery, state: FSMContext, bot: Bot, db: Database, ai: A
         await db.fail_order(order_id, "start xabari yuborilmadi")  # limit behuda sarflanmasin
         raise
     await cb.answer()
+    await db.set_order_message(order_id, cb.message.chat.id, cb.message.message_id)
     spawn(_run_order(bot, cb.message.chat.id, cb.message.message_id, uid, order_id, data, ai, db, settings))
 
 

@@ -64,6 +64,8 @@ NEW_COLUMNS = {
     "orders": {
         "used_bonus": "INTEGER NOT NULL DEFAULT 0",
         "payload": "TEXT",
+        "chat_id": "INTEGER",  # «tayyorlanmoqda…» xabari qayerda — bot qayta ishga tushsa xabar berish uchun
+        "msg_id": "INTEGER",
     },
 }
 
@@ -297,6 +299,34 @@ class Database:
             self._conn.commit()
 
         await self._run(op)
+
+    async def set_order_message(self, order_id: int, chat_id: int, msg_id: int) -> None:
+        def op():
+            self._conn.execute("UPDATE orders SET chat_id=?, msg_id=? WHERE id=?", (chat_id, msg_id, order_id))
+            self._conn.commit()
+
+        await self._run(op)
+
+    async def recover_running(self, reason: str) -> list[dict]:
+        """Jarayon to‘xtagani (deploy/qayta ishga tushish) sababli chala qolgan buyurtmalarni «failed» qiladi:
+        kunlik limit band bo‘lib qolmaydi, ishlatilgan bonus qaytariladi. Qaytaradi: xabar berish uchun ro‘yxat."""
+
+        def op():
+            rows = self._conn.execute(
+                "SELECT id, user_id, kind, topic, used_bonus, chat_id, msg_id FROM orders WHERE status='running'"
+            ).fetchall()
+            now = int(time.time())
+            for r in rows:
+                self._conn.execute(
+                    "UPDATE orders SET status='failed', error=?, finished_at=? WHERE id=? AND status='running'",
+                    (reason[:300], now, r["id"]),
+                )
+                if r["used_bonus"]:
+                    self._conn.execute("UPDATE users SET bonus=bonus+1 WHERE id=?", (r["user_id"],))
+            self._conn.commit()
+            return [dict(r) for r in rows]
+
+        return await self._run(op)
 
     async def get_order(self, order_id: int) -> dict | None:
         def op():
